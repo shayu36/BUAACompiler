@@ -15,6 +15,7 @@ import frontend.lexer.TokenType;
 import midend.symbol.Symbol;
 import midend.symbol.SymbolManger;
 import midend.symbol.SymbolType;
+import utils.DebugTrace;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -55,7 +56,7 @@ public class Stmt extends Node {
                 SetBackPoint();
                 ErrorRecorder.SetStopRecordError();
                 Node node = new Exp();
-                node.Parse();
+                node.ParseWithTrace();
                 
                 if (GetCurrentTokenType().equals(TokenType.ASSIGN)) {
                     GoToBackPoint();
@@ -69,7 +70,7 @@ public class Stmt extends Node {
             }
         }
     }
-    
+
     // Block
     private void ParseBlockStmt() {
         this.stmtType = StmtType.BlockStmt;
@@ -211,6 +212,10 @@ public class Stmt extends Node {
     
     @Override
     public void Visit() {
+        DebugTrace.Run("SEM", this, "语句 " + stmtType, this::VisitBody);
+    }
+    
+    private void VisitBody() {
         if (stmtType == StmtType.AssignStmt) {
             LVal lval = (LVal) components.get(0);
             Exp exp = (Exp) components.get(2);
@@ -224,6 +229,8 @@ public class Stmt extends Node {
             }
             SymbolType lvaltype = symbol.GetSymbolType();
             String exptype = exp.GetExpType();
+            DebugTrace.Semantic(this, "赋值检查，声明类型=" + lvaltype + "，右侧类型=" + exptype +
+                "，左值可修改=" + !lvaltype.IsConst());
             int line = lval.GetIdent().GetTokenLine();
             if (lvaltype.IsConst()) {
                 ErrorRecorder.AddError(new Error(
@@ -269,7 +276,9 @@ public class Stmt extends Node {
             SymbolManger.LeaveWhileBlock();
         } else if (stmtType == StmtType.SwitchStmt) {
             SymbolManger.EnterSwitchBlock();
-            String switchType = ((Exp) components.get(2)).GetExpType();
+            // switchType 等循环里 Exp 完成符号绑定后再取，
+            // 否则变量表达式取到 "ERROR"，类型检查永远不触发
+            String switchType = "ERROR";
             for (Node component : components) {
                 if (component instanceof CaseStmt caseStmt) {
                     if (caseStmt.GetTypeString().equals("case")) {
@@ -307,7 +316,12 @@ public class Stmt extends Node {
                     }
                     caseStmt.Visit();
                 } else {
-                    component.Visit();
+                    if (component instanceof Exp exp) {
+                        exp.Visit();
+                        switchType = exp.GetExpType();
+                    } else {
+                        component.Visit();
+                    }
                 }
             }
             SymbolManger.LeaveSwitchBlock();
@@ -345,6 +359,7 @@ public class Stmt extends Node {
                 else {
                     String expectedType = functionType.equals("int") ? "INT" : "CHAR";
                     String actualType = returnExp.GetExpType();
+                    DebugTrace.Semantic(this, "返回类型：期望 " + expectedType + "，实际 " + actualType);
                     if (!expectedType.equals(actualType) && !"ERROR".equals(actualType)) {
                         ErrorRecorder.AddError(new Error(
                             ErrorType.FUNC_PARAM_TYPE_NOT_MATCH,
@@ -381,6 +396,10 @@ public class Stmt extends Node {
                 if (component instanceof Exp exp) {
                     exp.Visit();
                     String expType = exp.GetExpType();
+                    if (realParameterCount < typeList.size()) {
+                        DebugTrace.Semantic(exp, "printf 参数 " + (realParameterCount + 1) +
+                            "：期望 " + typeList.get(realParameterCount) + "，实际 " + expType);
+                    }
                     if (realParameterCount < typeList.size() &&
                         !"ERROR".equals(expType) &&
                         !expType.equals(typeList.get(realParameterCount))) {
@@ -409,6 +428,7 @@ public class Stmt extends Node {
     
     private void CheckConditionType(Cond cond, int line) {
         String conditionType = cond.GetExpType();
+        DebugTrace.Semantic(cond, "条件类型：期望 INT，实际 " + conditionType);
         if (!"INT".equals(conditionType) && !"ERROR".equals(conditionType)) {
             ErrorRecorder.AddError(new Error(
                 ErrorType.FUNC_PARAM_TYPE_NOT_MATCH,
@@ -420,41 +440,41 @@ public class Stmt extends Node {
     public StmtType GetStmtType() {
         return this.stmtType;
     }
-
+    
     // ===== VisitorStmt 用的 getter =====
-
+    
     public Block GetBlockStmtBlock() {
         return (Block) this.components.get(0);
     }
-
+    
     public Cond GetIfStmtCond() {
         return (Cond) this.components.get(2);
     }
-
+    
     public Stmt GetIfStmtIfStmt() {
         return (Stmt) this.components.get(4);
     }
-
+    
     public boolean IfStmtHaveElse() {
         return this.components.size() > 5;
     }
-
+    
     public Stmt GetIfStmtElseStmt() {
         return (Stmt) this.components.get(6);
     }
-
+    
     public Cond GetWhileStmtCond() {
         return (Cond) this.components.get(2);
     }
-
+    
     public Stmt GetWhileStmtStmt() {
         return (Stmt) this.components.get(4);
     }
-
+    
     public Exp GetSwitchStmtExp() {
         return (Exp) this.components.get(2);
     }
-
+    
     public ArrayList<CaseStmt> GetCaseList() {
         ArrayList<CaseStmt> caseList = new ArrayList<>();
         for (Node component : this.components) {
@@ -464,7 +484,7 @@ public class Stmt extends Node {
         }
         return caseList;
     }
-
+    
     public CaseStmt GetDefaultStmt() {
         for (Node component : this.components) {
             if (component instanceof CaseStmt caseStmt && caseStmt.GetTypeString().equals("default")) {
@@ -473,11 +493,11 @@ public class Stmt extends Node {
         }
         return null;
     }
-
+    
     public boolean HaveDefault() {
         return GetDefaultStmt() != null;
     }
-
+    
     public LVal GetAssignStmtLVal() {
         return (LVal) this.components.get(0);
     }
@@ -485,27 +505,27 @@ public class Stmt extends Node {
     public Exp GetAssignStmtExp() {
         return (Exp) this.components.get(2);
     }
-
+    
     public boolean ReturnStmtHaveExp() {
         return this.components.get(1) instanceof Exp;
     }
-
+    
     public Exp GetReturnStmtExp() {
         return (Exp) this.components.get(1);
     }
-
+    
     public boolean ExpStmtHaveExp() {
         return this.components.get(0) instanceof Exp;
     }
-
+    
     public Exp GetExpStmtExp() {
         return (Exp) this.components.get(0);
     }
-
+    
     public StringConst GetPrintStmtStringConst() {
         return (StringConst) this.components.get(2);
     }
-
+    
     public ArrayList<Exp> GetPrintStmtExpList() {
         ArrayList<Exp> expList = new ArrayList<>();
         for (Node component : this.components) {

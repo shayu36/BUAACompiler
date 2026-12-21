@@ -3,6 +3,7 @@ package midend.symbol;
 import error.Error;
 import error.ErrorRecorder;
 import error.ErrorType;
+import utils.DebugTrace;
 
 import java.util.ArrayList;
 import java.util.Hashtable;
@@ -30,6 +31,7 @@ public class SymbolTable {
         } else {
             this.symbolList.add(symbol);
             symbolTable.put(symbol.GetSymbolName(), symbol);
+            DebugTrace.Declare(symbol, scopeId, line);
         }
     }
     
@@ -51,6 +53,15 @@ public class SymbolTable {
     
     public int getScopeId() {
         return scopeId;
+    }
+
+    public java.util.List<Symbol> GetDebugSymbols() {
+        return java.util.Collections.unmodifiableList(symbolList);
+    }
+
+    public java.util.List<SymbolTable> GetDebugChildren() {
+        // Do not use GetNextSonTable here: that consumes the IR traversal cursor.
+        return java.util.Collections.unmodifiableList(sonTables);
     }
     
     @Override

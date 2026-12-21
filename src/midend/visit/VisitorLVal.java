@@ -11,6 +11,7 @@ import midend.llvm.value.IrValue;
 import midend.symbol.Symbol;
 import midend.symbol.SymbolManger;
 import midend.symbol.ValueSymbol;
+import utils.DebugTrace;
 
 import java.util.ArrayList;
 
@@ -21,8 +22,11 @@ public class VisitorLVal {
     
     //返回地址
     public static IrValue VisitLValForAssign(LVal lval) {
-        Ident ident = lval.GetIdent();
-        ValueSymbol symbol = (ValueSymbol) SymbolManger.GetSymbol(ident.GetTokenString());
+        return DebugTrace.Value(lval, "取写入地址 " + lval.GetIdent().GetTokenString(), () -> VisitLValForAssignBody(lval));
+    }
+
+    private static IrValue VisitLValForAssignBody(LVal lval) {
+        ValueSymbol symbol = (ValueSymbol) lval.GetBoundSymbol();
         int dimension = symbol.getDimension();
         if (dimension == 0) {
             return symbol.getIrValue();
@@ -34,11 +38,11 @@ public class VisitorLVal {
     
     //返回值
     public static IrValue VisitLValForValue(LVal lval) {
-        Ident ident = lval.GetIdent();
-        ValueSymbol symbol = (ValueSymbol) SymbolManger.GetSymbol(ident.GetTokenString());
-        if (symbol.getIrValue() == null) {
-            symbol = (ValueSymbol) SymbolManger.GetSymbolFromFather(ident.GetTokenString());
-        }
+        return DebugTrace.Value(lval, "读取 " + lval.GetIdent().GetTokenString(), () -> VisitLValForValueBody(lval));
+    }
+
+    private static IrValue VisitLValForValueBody(LVal lval) {
+        ValueSymbol symbol = (ValueSymbol) lval.GetBoundSymbol();
         int dimension = symbol.getDimension();
         if (dimension == 0) {
             return new LoadInstr(symbol.getIrValue());

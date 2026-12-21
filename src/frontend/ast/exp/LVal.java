@@ -12,13 +12,21 @@ import midend.symbol.Symbol;
 import midend.symbol.SymbolManger;
 import midend.symbol.SymbolType;
 import midend.symbol.ValueSymbol;
+import utils.DebugTrace;
 
 import java.util.ArrayList;
 
 public class LVal extends ComputeExp {
     // LVal -> Ident [ '[' Exp ']' ]
+    // Keep the declaration visible at this use, before later declarations enter the table.
+    private Symbol boundSymbol;
+
     public LVal() {
         super(SyntaxType.LVAL_EXP);
+    }
+
+    public Symbol GetBoundSymbol() {
+        return this.boundSymbol;
     }
     
     @Override
@@ -43,7 +51,9 @@ public class LVal extends ComputeExp {
         
         Ident ident = GetIdent();
         String name = ident.GetTokenString();
-        Symbol symbol = SymbolManger.GetSymbol(name);
+        this.boundSymbol = SymbolManger.GetSymbol(name);
+        Symbol symbol = this.boundSymbol;
+        DebugTrace.Binding(this, symbol, SymbolManger.GetCurrentScopeId());
         if (symbol == null) {
             SymbolManger.CheckNameUndefineError(name, ident.GetTokenLine());
             return;
@@ -82,7 +92,7 @@ public class LVal extends ComputeExp {
     
     @Override
     public void Compute() {
-        Symbol symbol = SymbolManger.GetSymbol(GetIdent().GetTokenString());
+        Symbol symbol = this.boundSymbol;
 
         if (symbol instanceof ValueSymbol valueSymbol && valueSymbol.IsConst()) {
             // 普通常量
@@ -115,9 +125,7 @@ public class LVal extends ComputeExp {
     
     @Override
     public String GetExpType() {
-        Symbol symbol = SymbolManger.GetSymbol(
-            ((Ident) components.get(0)).GetTokenString()
-        );
+        Symbol symbol = this.boundSymbol;
         if (symbol == null) {
             return "ERROR";
         }

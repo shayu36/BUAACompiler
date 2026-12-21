@@ -21,9 +21,12 @@ import midend.llvm.type.IrBaseType;
 import midend.llvm.type.IrPointerType;
 import midend.llvm.type.IrType;
 import midend.llvm.value.IrBasicBlock;
+import midend.llvm.value.IrFunction;
 import midend.llvm.value.IrLoop;
 import midend.llvm.value.IrValue;
+import midend.symbol.FuncSymbol;
 import midend.symbol.SymbolManger;
+import utils.DebugTrace;
 
 import java.util.ArrayList;
 
@@ -32,6 +35,10 @@ import static midend.llvm.IrBuilder.LoopStackPush;
 
 public class VisitorStmt {
     public static void VisitStmt(Stmt stmt) {
+        DebugTrace.Run("IR", stmt, "语句 " + stmt.GetStmtType(), () -> VisitStmtBody(stmt));
+    }
+    
+    private static void VisitStmtBody(Stmt stmt) {
         switch (stmt.GetStmtType()) {
             case BlockStmt -> VisitBlockStmt(stmt);
             case ExpStmt -> VisitExpStmt(stmt);
@@ -46,7 +53,7 @@ public class VisitorStmt {
             default -> throw new RuntimeException("illegal stmt type");
         }
     }
-    
+
     private static void VisitBlockStmt(Stmt stmt) {
         SymbolManger.GoToSonSymbolTable();
         VisitorBlock.VisitBlock(stmt.GetBlockStmtBlock());

@@ -13,11 +13,16 @@ import midend.llvm.type.IrType;
 import midend.llvm.value.IrFunction;
 import midend.llvm.value.IrParameter;
 import midend.symbol.*;
+import utils.DebugTrace;
 
 import java.util.ArrayList;
 
 public class VisitorFuncDef {
     public static void VisitFuncDef(FuncDef funcDef) {
+        DebugTrace.Run("IR", funcDef, "函数 " + funcDef.GetIdent().GetTokenString(), () -> VisitFuncDefBody(funcDef));
+    }
+
+    private static void VisitFuncDefBody(FuncDef funcDef) {
         FuncSymbol funcSymbol = (FuncSymbol) SymbolManger.GetSymbol(funcDef.GetIdent().GetTokenString());
         IrFunction irFunction = IrBuilder.GetNewFunctionIr(funcDef.GetIdent().GetTokenString(), GetIrType(funcSymbol.GetSymbolType()));
         funcSymbol.setIrValue(irFunction);
@@ -57,6 +62,10 @@ public class VisitorFuncDef {
     }
     
     public static void VisitMainFuncDef(MainFuncDef mainFuncDef) {
+        DebugTrace.Run("IR", mainFuncDef, "主函数", () -> VisitMainFuncDefBody(mainFuncDef));
+    }
+
+    private static void VisitMainFuncDefBody(MainFuncDef mainFuncDef) {
         IrFunction irFunction=IrBuilder.GetNewFunctionIr("main",IrBaseType.INT32);
         SymbolManger.GoToSonSymbolTable();
         // 创建Block的IR

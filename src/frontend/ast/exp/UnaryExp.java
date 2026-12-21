@@ -15,14 +15,21 @@ import midend.symbol.Symbol;
 import midend.symbol.SymbolManger;
 import midend.symbol.SymbolType;
 import midend.symbol.ValueSymbol;
+import utils.DebugTrace;
 
 import java.util.ArrayList;
 
 public class UnaryExp extends ComputeExp {
     // UnaryExp -> PrimaryExp | Ident '(' [ FuncRParams ] ')' | UnaryOp UnaryExp
     //            | '(' BType ')' UnaryExp
+    private Symbol boundSymbol;
+
     public UnaryExp() {
         super(SyntaxType.UNARY_EXP);
+    }
+
+    public Symbol GetBoundSymbol() {
+        return this.boundSymbol;
     }
     
     @Override
@@ -31,8 +38,8 @@ public class UnaryExp extends ComputeExp {
         if(first instanceof PrimaryExp) {
             return  ((PrimaryExp)first).GetExpType();
         }
-        else if(first instanceof Ident ident) {
-            Symbol symbol = SymbolManger.GetSymbol(ident.GetTokenString());
+        else if(first instanceof Ident) {
+            Symbol symbol = this.boundSymbol;
             if (symbol == null) {
                 return "ERROR";
             }
@@ -152,11 +159,9 @@ public class UnaryExp extends ComputeExp {
     
     @Override
     public void Visit() {
-        for (Node component : this.components) {
-            component.Visit();
-            
-            this.CheckIdentUnDefinedError(component);
-        }
+        // Bind argument references before checking their types against formal parameters.
+        super.Visit();
+        this.CheckIdentUnDefinedError(this.components.get(0));
     }
     
     private void CheckIdentUnDefinedError(Node component) {
@@ -166,7 +171,9 @@ public class UnaryExp extends ComputeExp {
         
         String identName = ident.GetTokenString();
         int line = ident.GetTokenLine();
-        Symbol symbol = SymbolManger.GetSymbol(identName);
+        this.boundSymbol = SymbolManger.GetSymbol(identName);
+        Symbol symbol = this.boundSymbol;
+        DebugTrace.Binding(this, symbol, SymbolManger.GetCurrentScopeId());
         
         if (symbol == null) {
             ErrorRecorder.AddError(new Error(ErrorType.NAME_UNDEFINED, line));
@@ -228,6 +235,8 @@ public class UnaryExp extends ComputeExp {
                 case CHAR_ARRAY -> "CHAR_ARRAY".equals(realType);
                 default -> false;
             };
+            DebugTrace.Semantic(this, "实参 " + (i + 1) + "，期望=" + formalSymbolType +
+                "，实际=" + realType + "，匹配=" + typeMatch);
             if (!typeMatch && !"ERROR".equals(realType)) {
                 ErrorRecorder.AddError(new Error(
                     ErrorType.FUNC_PARAM_TYPE_NOT_MATCH,

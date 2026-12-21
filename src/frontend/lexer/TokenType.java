@@ -99,7 +99,7 @@ public enum TokenType {
     LBRACE,
     // }
     RBRACE,
-    
+
     // EOF
     EOF,
     // error

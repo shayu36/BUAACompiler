@@ -36,4 +36,6 @@ public class TokenStream {
     public void GoToBackPoint() {
         this.readPoint = this.backPointStack.pop();
     }
+
+    public boolean IsSpeculating() { return !backPointStack.isEmpty(); }
 }
