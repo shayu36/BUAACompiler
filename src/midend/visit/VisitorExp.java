@@ -75,7 +75,16 @@ public class VisitorExp {
         while (index < nodeList.size()) {
             TokenNode op = (TokenNode) nodeList.get(index++);
             irValue2 = VisitUnaryExp((UnaryExp) nodeList.get(index++));
-            IrValue result = new AluInstr(op.GetSimpleName(), irValue1, irValue2);
+            String operation = op.GetSimpleName();
+            // SysY 的 char 是无符号 i8；int 仍使用有符号除法和余数。
+            if (irValue1.GetIrType().IsInt8Type()) {
+                operation = switch (operation) {
+                    case "/" -> "udiv";
+                    case "%" -> "urem";
+                    default -> operation;
+                };
+            }
+            IrValue result = new AluInstr(operation, irValue1, irValue2);
             irValue1 = result;
         }
         return irValue1;
@@ -194,9 +203,11 @@ public class VisitorExp {
         for (int i = 0; i < eqExpList.size() - 1; i++) {
             IrBasicBlock nextOrBlock = IrBuilder.GetNewBasicBlockIr();
             IrValue irValue = VisitEqExp(eqExpList.get(i));
-            // 逻辑运算结果是 i32，br 需要 i1：非零即真（trunc 只取最低位，偶数会错判）
+            // int/char 条件都按非零转为 i1，不能截取最低位，否则非零偶数会被判假。
             if (irValue.GetIrType().IsInt32Type()) {
                 irValue = new CompareInstr("!=", irValue, new IrConstantInt(0));
+            } else if (irValue.GetIrType().IsInt8Type()) {
+                irValue = new CompareInstr("!=", irValue, new IrConstantChar(0));
             }
             new BranchInstr(irValue, nextOrBlock, falseBlock);
             IrBuilder.SetCurrentBasicBlock(nextOrBlock);
@@ -204,6 +215,8 @@ public class VisitorExp {
         IrValue irValue = VisitEqExp(eqExpList.get(eqExpList.size() - 1));
         if (irValue.GetIrType().IsInt32Type()) {
             irValue = new CompareInstr("!=", irValue, new IrConstantInt(0));
+        } else if (irValue.GetIrType().IsInt8Type()) {
+            irValue = new CompareInstr("!=", irValue, new IrConstantChar(0));
         }
         new BranchInstr(irValue, trueBlock, falseBlock);
     }
@@ -244,9 +257,20 @@ public class VisitorExp {
         while (index < nodeList.size()) {
             TokenNode op = (TokenNode) nodeList.get(index++);
             irValue2 = VisitAddExp((AddExp) nodeList.get(index++));
+            String operation = op.GetSimpleName();
+            // 高位 char（128..255）也按非负数比较。
+            if (irValue1.GetIrType().IsInt8Type()) {
+                operation = switch (operation) {
+                    case "<" -> "ult";
+                    case "<=" -> "ule";
+                    case ">" -> "ugt";
+                    case ">=" -> "uge";
+                    default -> operation;
+                };
+            }
             // 比较结果是 int 0/1：i1 升 i32，才能继续参与下一个比较
             IrValue result = new ExtendInstr(
-                new CompareInstr(op.GetSimpleName(), irValue1, irValue2), IrBaseType.INT32);
+                new CompareInstr(operation, irValue1, irValue2), IrBaseType.INT32);
             irValue1 = result;
         }
         return irValue1;

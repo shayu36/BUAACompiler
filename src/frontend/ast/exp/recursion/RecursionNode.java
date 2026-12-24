@@ -124,6 +124,10 @@ public abstract class RecursionNode extends ComputeExp {
             if (this.isConst) {
                 //用的是下面的Compute
                 this.value = this.Compute(nodeL.GetValue(), nodeR.GetValue(), op.GetSimpleName());
+                // 每一步 char 运算都先回绕，后续除法、转换等使用回绕后的值。
+                if ("CHAR".equals(this.GetExpType())) {
+                    this.value &= 0xFF;
+                }
             }
         }
     }

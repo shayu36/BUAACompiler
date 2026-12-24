@@ -128,56 +128,52 @@ public class VisitorStmt {
     
     
     private static void VisitSwitchStmt(Stmt stmt) {
-        ArrayList<CaseStmt> caseList = stmt.GetCaseList();
-        CaseStmt defaultStmt = stmt.GetDefaultStmt();
+        ArrayList<CaseStmt> labels = stmt.GetSwitchLabels();
+        ArrayList<Integer> caseIndexes = new ArrayList<>();
+        ArrayList<IrBasicBlock> bodies = new ArrayList<>();
+        IrBasicBlock defaultBlock = null;
+        for (int i = 0; i < labels.size(); i++) {
+            IrBasicBlock body = IrBuilder.GetNewBasicBlockIr();
+            bodies.add(body);
+            if (labels.get(i).GetTypeString().equals("case")) {
+                caseIndexes.add(i);
+            } else {
+                defaultBlock = body;
+            }
+        }
         ArrayList<IrBasicBlock> cmps = new ArrayList<>();
-        for (int i = 0; i < caseList.size() - 1; i++) {
+        for (int i = 0; i < caseIndexes.size() - 1; i++) {
             cmps.add(IrBuilder.GetNewBasicBlockIr());
         }
-        ArrayList<IrBasicBlock> bodys = new ArrayList<>();
-        for (int i = 0; i < caseList.size(); i++) {
-            bodys.add(IrBuilder.GetNewBasicBlockIr());
-        }
-        IrBasicBlock defaultBlock = defaultStmt != null ? IrBuilder.GetNewBasicBlockIr() : null;
         IrBasicBlock followBlock = IrBuilder.GetNewBasicBlockIr();
         IrBuilder.LoopStackPush(new IrLoop(null, null, followBlock));
         
+        // 选择表达式只求值一次；所有 case 都不匹配时才进入 default。
         IrValue expValue = VisitorExp.VisitExp(stmt.GetSwitchStmtExp());
         IrBasicBlock noMatchBlock = defaultBlock != null ? defaultBlock : followBlock;
-        if (caseList.isEmpty()) {
+        if (caseIndexes.isEmpty()) {
             new JumpInstr(noMatchBlock);
         }
-        for (int i = 0; i < caseList.size(); i++) {
+        for (int i = 0; i < caseIndexes.size(); i++) {
             if (i > 0) {
                 IrBuilder.SetCurrentBasicBlock(cmps.get(i - 1));
             }
+            int labelIndex = caseIndexes.get(i);
             CompareInstr compareInstr = new CompareInstr("==", expValue,
                 expValue.GetIrType().IsInt8Type() ?
-                    new IrConstantChar(caseList.get(i).GetCaseNumber()) :
-                    new IrConstantInt(caseList.get(i).GetCaseNumber()));
-            new BranchInstr(compareInstr, bodys.get(i),
-                i < caseList.size() - 1 ? cmps.get(i) : noMatchBlock);
+                    new IrConstantChar(labels.get(labelIndex).GetCaseNumber()) :
+                    new IrConstantInt(labels.get(labelIndex).GetCaseNumber()));
+            new BranchInstr(compareInstr, bodies.get(labelIndex),
+                i < caseIndexes.size() - 1 ? cmps.get(i) : noMatchBlock);
         }
-        // 填每个 case 体
-        for (int i = 0; i < caseList.size(); i++) {
-            IrBuilder.SetCurrentBasicBlock(bodys.get(i));
-            for (Stmt caseBodyStmt : caseList.get(i).GetStmtList()) {
-                VisitStmt(caseBodyStmt);
+        // 标签体按源码顺序生成，未终止时贯穿到下一个标签（包括 default）。
+        for (int i = 0; i < labels.size(); i++) {
+            IrBuilder.SetCurrentBasicBlock(bodies.get(i));
+            for (Stmt bodyStmt : labels.get(i).GetStmtList()) {
+                VisitStmt(bodyStmt);
             }
-            // 体不以 terminator 收尾 → 显式 fall-through 到下一块
             if (!IrBuilder.GetCurrentBasicBlock().LastInstrIsTerminator()) {
-                new JumpInstr(i < caseList.size() - 1 ? bodys.get(i + 1) : noMatchBlock);
-            }
-        }
-        // 填 default 体
-        if (defaultBlock != null) {
-            IrBuilder.SetCurrentBasicBlock(defaultBlock);
-            for (Stmt defaultBodyStmt : defaultStmt.GetStmtList()) {
-                VisitStmt(defaultBodyStmt);
-            }
-            // default 体同样：不收尾就显式落入 follow
-            if (!IrBuilder.GetCurrentBasicBlock().LastInstrIsTerminator()) {
-                new JumpInstr(followBlock);
+                new JumpInstr(i < labels.size() - 1 ? bodies.get(i + 1) : followBlock);
             }
         }
         // 收尾

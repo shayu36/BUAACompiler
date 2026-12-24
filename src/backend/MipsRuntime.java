@@ -141,12 +141,14 @@ final class MipsRuntime {
                 """);
         }
         if (used.contains(Builtin.GET_STRING)) {
-            // Consume the line even when the destination is full, leaving room for the NUL.
+            // Nonpositive capacity is a no-op; positive calls leave room for the NUL.
             mips.text.append("""
                 __sysy_get_string:
                     move $t8, $ra
                     move $t4, $a0
                     move $t5, $a1
+                    blez $t5, __sysy_string_done
+                    nop
                     li $t6, 10
                 __sysy_string_read:
                     jal __sysy_get_char

@@ -475,14 +475,15 @@ public class Stmt extends Node {
         return (Exp) this.components.get(2);
     }
     
-    public ArrayList<CaseStmt> GetCaseList() {
-        ArrayList<CaseStmt> caseList = new ArrayList<>();
+    // case 和 default 共用源码顺序，贯穿执行与作用域遍历都必须保留此顺序。
+    public ArrayList<CaseStmt> GetSwitchLabels() {
+        ArrayList<CaseStmt> labels = new ArrayList<>();
         for (Node component : this.components) {
-            if (component instanceof CaseStmt caseStmt && caseStmt.GetTypeString().equals("case")) {
-                caseList.add(caseStmt);
+            if (component instanceof CaseStmt caseStmt) {
+                labels.add(caseStmt);
             }
         }
-        return caseList;
+        return labels;
     }
     
     public CaseStmt GetDefaultStmt() {

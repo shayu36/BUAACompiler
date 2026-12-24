@@ -276,6 +276,10 @@ public class UnaryExp extends ComputeExp {
                     case "!" -> this.value = subExp.GetValue() == 0 ? 1 : 0;
                     default -> throw new RuntimeException("invalid unary op");
                 }
+                // char 的一元负号也按模 256 回绕；逻辑非的结果类型仍是 int。
+                if ("CHAR".equals(this.GetExpType())) {
+                    this.value &= 0xFF;
+                }
             }
         }
         // 函数调用：ConstExp 中不出现（语义保证），isConst 保持 false
