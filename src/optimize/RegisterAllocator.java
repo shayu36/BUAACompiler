@@ -1,5 +1,6 @@
 package optimize;
 
+import midend.llvm.constant.IrConstantString;
 import midend.llvm.instr.*;
 import midend.llvm.value.*;
 import java.util.*;
@@ -65,7 +66,15 @@ public final class RegisterAllocator {
         order.sort(Comparator.<IrValue>comparingInt(v -> acrossCalls.contains(v) ? 1 : 0).reversed()
             .thenComparing(Comparator.<IrValue>comparingInt(v -> references.getOrDefault(v, 0)).reversed())
             .thenComparing(IrValue::GetIrName));
-        Map<IrValue, String> chosen = color(order, graph, copies, acrossCalls, Map.of(), List.of());
+        List<IrValue> materialized = order.stream().filter(v -> !staticAddress(v)).toList();
+        Map<IrValue, String> chosen = color(materialized, graph, copies, acrossCalls, Map.of(), List.of());
+        // Removing static addresses can change which values a greedy coloring
+        // spills. In a crowded function, keep the old residents if necessary.
+        if (chosen.size() < materialized.size() && materialized.size() < order.size()) {
+            Map<IrValue, String> original = color(order, graph, copies, acrossCalls, Map.of(), List.of());
+            original.keySet().removeIf(RegisterAllocator::staticAddress);
+            if (!preservesAllocation(function, original, chosen, copies)) chosen = original;
+        }
         boolean leafArguments = !System.getProperty("compiler.leafArguments", "on").equalsIgnoreCase("off") &&
             function.GetBasicBlocks().stream().flatMap(b -> b.GetInstrList().stream()).noneMatch(IrSupport::isCall);
         if (leafArguments) {
@@ -74,11 +83,37 @@ public final class RegisterAllocator {
                 IrValue parameter = function.GetParameterList().get(i);
                 if (graph.containsKey(parameter)) incoming.put(parameter, ARGUMENTS.get(i));
             }
-            Map<IrValue, String> proposed = color(order, graph, copies, acrossCalls, incoming, ARGUMENTS);
+            Map<IrValue, String> proposed = color(materialized, graph, copies, acrossCalls, incoming, ARGUMENTS);
             if (preservesAllocation(function, chosen, proposed, copies)) chosen = proposed;
         }
+        if (copyAware) coalesceResults(materialized, graph, copies, acrossCalls, chosen);
         registers.putAll(chosen);
         savedRegisters = SAVED.stream().filter(registers::containsValue).toList();
+    }
+
+    // A result may be colored before its stack slot. Revisit such copies once
+    // all colors are known, without undoing a coalesced copy or cast.
+    private static void coalesceResults(List<IrValue> order, Map<IrValue, Set<IrValue>> graph,
+            Map<IrValue, Set<IrValue>> copies, Set<IrValue> acrossCalls, Map<IrValue, String> chosen) {
+        for (IrValue value : order) {
+            if (value instanceof ExtendInstr || value instanceof TruncInstr) {
+                preferCopy(copies, value, ((Instr) value).GetUseValueList().get(0));
+            }
+        }
+        for (IrValue value : order) {
+            if (!(value instanceof Instr) || value instanceof AllocateInstr) continue;
+            String current = chosen.get(value);
+            Set<IrValue> partners = copies.get(value);
+            if (current == null || partners == null || partners.stream().anyMatch(v -> current.equals(chosen.get(v)))) continue;
+            for (IrValue partner : partners) {
+                String color = chosen.get(partner);
+                if (color == null || ARGUMENTS.contains(color)) continue;
+                if (acrossCalls.contains(value) && !SAVED.contains(color)) continue;
+                if (graph.get(value).stream().anyMatch(v -> color.equals(chosen.get(v)))) continue;
+                chosen.put(value, color);
+                break;
+            }
+        }
     }
 
     private static Map<IrValue, String> color(List<IrValue> order, Map<IrValue, Set<IrValue>> graph,
@@ -132,6 +167,16 @@ public final class RegisterAllocator {
             if (before != null && before.equals(old.get(source)) && !Objects.equals(proposed.get(instr), proposed.get(source))) return false;
         }
         return true;
+    }
+
+    // Match MipsFrame.constantAddress. A constant index on an array parameter
+    // still needs a runtime base. Scalar alloca nodes represent mutable values.
+    private static boolean staticAddress(IrValue value) {
+        if (!(value instanceof GepInstr)) return false;
+        while (value instanceof GepInstr gep && IrSupport.isNumber(gep.GetUseValueList().get(1))) {
+            value = gep.GetUseValueList().get(0);
+        }
+        return value instanceof AllocateInstr || value instanceof IrGlobalValue || value instanceof IrConstantString;
     }
 
     private boolean candidate(IrValue value) {

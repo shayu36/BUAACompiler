@@ -34,21 +34,27 @@ public final class OptimizeManager {
         simplifyFunctions(module);
         for (int round = 0; round < 8; round++) {
             boolean changed = false;
-            for (IrFunction function : module.GetFunctions()) changed |= AffineLoops.run(function);
+            for (IrFunction function : module.GetFunctions()) {
+                changed |= AffineLoops.run(function) || SmallLoopUnroll.run(function);
+            }
             if (!changed) break;
             simplifyFunctions(module);
+            // Unrolling can expose constant subscripts and then constant sums.
+            if (GlobalConstants.run(module)) simplifyFunctions(module);
         }
         removeUnusedFunctions(module);
     }
 
     private static void simplifyFunctions(IrModule module) {
+        FunctionEffects effects = new FunctionEffects(module);
         for (IrFunction function : module.GetFunctions()) {
             for (int round = 0; round < 8; round++) {
                 String before = function.toString();
                 simplifyControlFlow(function);
                 propagateMemory(function);
-                foldAndNumber(function);
-                MemoryForwarding.run(function);
+                ControlFlow flow = new ControlFlow(function);
+                foldAndNumber(flow);
+                MemoryForwarding.run(function, flow, effects);
                 DivisionRemainders.run(function);
                 removeDead(function);
                 if (before.equals(function.toString())) break;
@@ -137,11 +143,6 @@ public final class OptimizeManager {
         return result;
     }
 
-    private static boolean same(IrValue left, IrValue right) {
-        return left == right || (isNumber(left) && isNumber(right) &&
-            left.GetIrType().equals(right.GetIrType()) && number(left) == number(right));
-    }
-
     private static void propagateMemory(IrFunction function) {
         ControlFlow flow = new ControlFlow(function);
         Set<IrValue> slots = scalarSlots(function);
@@ -193,8 +194,7 @@ public final class OptimizeManager {
         }
     }
 
-    private static void foldAndNumber(IrFunction function) {
-        ControlFlow flow = new ControlFlow(function);
+    private static void foldAndNumber(ControlFlow flow) {
         flow.computeDominators();
         Map<String, List<Instr>> expressions = new HashMap<>();
         for (IrBasicBlock block : flow.blocks) {
@@ -317,6 +317,7 @@ public final class OptimizeManager {
     }
 
     private static void removeDead(IrFunction function) {
+        ArrayUses.removeWriteOnlyStores(function);
         LiveAnalysis live = new LiveAnalysis(function);
         for (IrBasicBlock block : function.GetBasicBlocks()) {
             Set<IrValue> active = new HashSet<>(live.out.get(block));

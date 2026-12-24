@@ -13,7 +13,9 @@ import midend.llvm.instr.CompareInstr;
 import midend.llvm.instr.GepInstr;
 import midend.llvm.instr.Instr;
 import midend.llvm.instr.JumpInstr;
+import midend.llvm.instr.LoadInstr;
 import midend.llvm.instr.ReturnInstr;
+import midend.llvm.instr.StoreInstr;
 import midend.llvm.instr.io.GetCharInstr;
 import midend.llvm.instr.io.GetIntInstr;
 import midend.llvm.instr.io.GetStringInstr;
@@ -51,6 +53,8 @@ public final class BackEnd {
     private IrBasicBlock nextBlock;
     private FunctionEffects effects;
     private final java.util.Set<CompareInstr> branchComparisons = new java.util.HashSet<>();
+    private record IndexedBase(String register, int displacement) { }
+    private final java.util.Map<IrValue, IndexedBase> indexedBases = new java.util.HashMap<>();
     private final java.util.Map<String, Long> dataOffsets = new java.util.HashMap<>();
     private long dataSize;
     private boolean usesGlobalBase;
@@ -177,6 +181,8 @@ public final class BackEnd {
         }
         allocator = optimized ? new RegisterAllocator(function) : null;
         frame = new MipsFrame(function, allocator);
+        indexedBases.clear();
+        if (optimized) planIndexedAccesses(function);
         String label = functionLabel(function);
         returnLabel = "__sysy_return_" + label;
         int callsBefore = mips.callCount;
@@ -423,16 +429,46 @@ public final class BackEnd {
         return optimized ? allocator.registers.getOrDefault(instr, "$t0") : "$t0";
     }
 
+    // Leave the constant part of a dynamic array address in the memory
+    // instruction's signed displacement. Every use must accept that form.
+    private void planIndexedAccesses(IrFunction function) {
+        for (IrBasicBlock block : function.GetBasicBlocks()) {
+            for (Instr instr : block.GetInstrList()) {
+                if (!(instr instanceof GepInstr gep) || IrSupport.isNumber(gep.GetUseValueList().get(1))) continue;
+                MipsFrame.Address base = frame.constantAddress(gep.GetUseValueList().get(0));
+                if (base == null || gep.GetUseList().isEmpty()) continue;
+                boolean direct = gep.GetUseList().stream().allMatch(use ->
+                    use.GetUser() instanceof LoadInstr ||
+                    (use.GetUser() instanceof StoreInstr store && store.GetUseValueList().get(1) == gep));
+                if (!direct) continue;
+                if (base.label() == null) {
+                    int offset = base.offset();
+                    if (offset >= Short.MIN_VALUE && offset <= Short.MAX_VALUE)
+                        indexedBases.put(gep, new IndexedBase("$sp", offset));
+                } else {
+                    Integer offset = globalOffset(base);
+                    if (offset != null) indexedBases.put(gep, new IndexedBase("$gp", offset));
+                }
+            }
+        }
+    }
+
     private void emitAddress(GepInstr instr) {
         if (frame.constantAddress(instr) != null) {
             return;
         }
         IrValue base = instr.GetUseValueList().get(0);
         IrValue index = instr.GetUseValueList().get(1);
-        String pointer = operandRegister(base, "$t0", false);
-        String offset = operandRegister(index, "$t1", true);
+        IndexedBase indexed = indexedBases.get(instr);
+        String pointer = indexed == null ? operandRegister(base, "$t0", false) : indexed.register();
         String result = resultRegister(instr);
         int width = sizeOf(GepInstr.GetTargetType(base));
+        if (optimized && IrSupport.isNumber(index)) {
+            mips.addOffset(result, pointer, IrSupport.signedNumber(index) * width);
+            saveResult(instr, result);
+            return;
+        }
+        String offset = operandRegister(index, "$t1", true);
         if (width == WORD_BYTES) {
             mips.instruction("sll", "$t1", offset, "2");
             offset = "$t1";
@@ -652,7 +688,8 @@ public final class BackEnd {
             mips.memory(op, register, "$sp", address.offset());
         } else {
             String base = operandRegister(pointer, "$t1", false);
-            mips.memory(op, register, base, 0);
+            IndexedBase indexed = indexedBases.get(pointer);
+            mips.memory(op, register, base, indexed == null ? 0 : indexed.displacement());
         }
     }
 

@@ -1,19 +1,24 @@
 package optimize;
 
 import midend.llvm.IrModule;
+import midend.llvm.constant.IrConstantArray;
 import midend.llvm.instr.*;
 import midend.llvm.value.*;
 import java.util.*;
 import static optimize.IrSupport.*;
 
-/** Fold scalar globals only when every possible write preserves their initializer. */
+/** Fold scalar globals and constant-index reads of proven read-only arrays. */
 public final class GlobalConstants {
     private GlobalConstants() { }
 
-    public static void run(IrModule module) {
+    public static boolean run(IrModule module) {
+        boolean changed = false;
         Map<IrValue, IrValue> known = new HashMap<>();
+        Map<IrValue, IrConstantArray> arrays = new HashMap<>();
         for (IrGlobalValue global : module.GetGlobalValues()) {
             if (isNumber(global.GetInitializer())) known.put(global, global.GetInitializer());
+            if (global.GetInitializer() instanceof IrConstantArray array &&
+                ArrayUses.onlyAccessedBy(global, LoadInstr.class)) arrays.put(global, array);
         }
         for (IrFunction function : module.GetFunctions()) {
             for (IrBasicBlock block : function.GetBasicBlocks()) {
@@ -34,13 +39,26 @@ public final class GlobalConstants {
             for (IrBasicBlock block : function.GetBasicBlocks()) {
                 for (Iterator<Instr> iterator = block.GetInstrList().iterator(); iterator.hasNext();) {
                     Instr instr = iterator.next();
-                    if (instr instanceof LoadInstr && known.containsKey(instr.GetUseValueList().get(0))) {
-                        instr.ModifyAllUsersToNewValue(known.get(instr.GetUseValueList().get(0)));
-                        detach(instr);
-                        iterator.remove();
+                    if (!(instr instanceof LoadInstr load)) continue;
+                    IrValue address = load.GetUseValueList().get(0);
+                    IrValue value = known.get(address);
+                    if (address instanceof GepInstr gep) {
+                        IrConstantArray array = arrays.get(gep.GetUseValueList().get(0));
+                        IrValue offset = gep.GetUseValueList().get(1);
+                        if (array == null || !isNumber(offset)) continue;
+                        int index = signedNumber(offset);
+                        if (index < 0 || index >= array.GetArraySize()) continue;
+                        var elements = array.GetValues();
+                        value = index < elements.size() ? elements.get(index) : constant(0, load.GetIrType());
                     }
+                    if (!isNumber(value) || value.GetIrType() != load.GetIrType()) continue;
+                    load.ModifyAllUsersToNewValue(value);
+                    detach(load);
+                    iterator.remove();
+                    changed = true;
                 }
             }
         }
+        return changed;
     }
 }

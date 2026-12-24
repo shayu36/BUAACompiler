@@ -17,6 +17,11 @@ public final class IrSupport {
         return Integer.parseInt(value.GetIrName());
     }
 
+    static boolean same(IrValue left, IrValue right) {
+        return left == right || (isNumber(left) && isNumber(right) &&
+            left.GetIrType().equals(right.GetIrType()) && number(left) == number(right));
+    }
+
     public static int signedNumber(IrValue value) {
         int n = number(value);
         if (value.GetIrType().IsInt8Type()) return (byte) n;

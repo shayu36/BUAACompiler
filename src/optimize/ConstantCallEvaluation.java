@@ -2,6 +2,7 @@ package optimize;
 
 import midend.llvm.IrModule;
 import midend.llvm.instr.*;
+import midend.llvm.type.IrType;
 import midend.llvm.value.*;
 import java.util.*;
 import static optimize.IrSupport.*;
@@ -9,6 +10,13 @@ import static optimize.IrSupport.*;
 /** Bounded interpretation of pure scalar calls. Budget exhaustion retains the runtime call. */
 public final class ConstantCallEvaluation {
     private record Invocation(IrFunction function, List<Integer> arguments) { }
+    private record Literal(IrType type, int bits) { }
+
+    // Keep SSA operands (including the callee) by identity. Equal literals may
+    // come from distinct IR objects, especially after folding or inlining.
+    private static Object operandKey(IrValue operand) {
+        return isNumber(operand) ? new Literal(operand.GetIrType(), number(operand)) : operand;
+    }
     private final Map<Invocation, Integer> memo = new HashMap<>();
     private final Set<Invocation> active = new HashSet<>();
     private final FunctionEffects effects;
@@ -22,7 +30,7 @@ public final class ConstantCallEvaluation {
         for (IrFunction function : module.GetFunctions()) {
             ControlFlow flow = new ControlFlow(function);
             flow.computeDominators();
-            Map<List<IrValue>, List<CallInstr>> available = new HashMap<>();
+            Map<List<Object>, List<CallInstr>> available = new HashMap<>();
             for (IrBasicBlock block : function.GetBasicBlocks()) {
                 for (Iterator<Instr> iterator = block.GetInstrList().iterator(); iterator.hasNext();) {
                     Instr instr = iterator.next();
@@ -33,7 +41,8 @@ public final class ConstantCallEvaluation {
                         Integer result = evaluate(new Invocation(call.GetTargetFunction(), args), 0);
                         if (result != null) replacement = constant(result, call.GetIrType());
                     }
-                    List<IrValue> key = List.copyOf(call.GetUseValueList());
+                    List<Object> key = call.GetUseValueList().stream()
+                        .map(ConstantCallEvaluation::operandKey).toList();
                     List<CallInstr> candidates = available.computeIfAbsent(key, ignored -> new ArrayList<>());
                     if (replacement == null) {
                         for (CallInstr previous : candidates) {

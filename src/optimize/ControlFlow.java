@@ -29,6 +29,28 @@ public final class ControlFlow {
         }
     }
 
+    /** Visit acyclic predecessors first, even if a join precedes them in the IR list. */
+    List<IrBasicBlock> reversePostOrder() {
+        Set<IrBasicBlock> finished = new LinkedHashSet<>();
+        Set<IrBasicBlock> seen = new HashSet<>();
+        Deque<IrBasicBlock> stack = new ArrayDeque<>();
+        stack.push(blocks.get(0));
+        while (!stack.isEmpty()) {
+            IrBasicBlock block = stack.peek();
+            if (seen.add(block)) {
+                for (IrBasicBlock next : successors.get(block)) {
+                    if (!seen.contains(next)) stack.push(next);
+                }
+            } else {
+                stack.pop();
+                finished.add(block);
+            }
+        }
+        List<IrBasicBlock> order = new ArrayList<>(finished);
+        Collections.reverse(order);
+        return order;
+    }
+
     public void computeDominators() {
         IrBasicBlock entry = blocks.get(0);
         for (IrBasicBlock block : blocks) {
