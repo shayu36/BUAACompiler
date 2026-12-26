@@ -10,6 +10,7 @@ import midend.llvm.IrModule;
 import optimize.OptimizeManager;
 import midend.symbol.SymbolTable;
 
+import java.io.ByteArrayInputStream;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -32,7 +33,15 @@ public class IOhandler {
     private static final Path MIPS_OUTPUT = Path.of("mips.txt");
 
     public static void setIO() throws IOException {
-        input = new PushbackInputStream((new FileInputStream("testfile.txt")), 16);
+        // 用同一份源码字节进行编译和行号对照，避免编译过程中保存下一题导致错位。
+        Path source = Path.of("testfile.txt");
+        if (CompilerTrace.ENABLED) {
+            byte[] bytes = Files.readAllBytes(source);
+            CompilerTrace.start(bytes);
+            input = new PushbackInputStream(new ByteArrayInputStream(bytes), 16);
+        } else {
+            input = new PushbackInputStream(new FileInputStream(source.toFile()), 16);
+        }
         if (Setting.PRINT_MIPS) {
             Files.deleteIfExists(MIPS_OUTPUT);
         }
@@ -115,20 +124,22 @@ public class IOhandler {
 
     public static void PrintOptimizedOutputs() throws IOException {
         IrModule module = MidEnd.GetIrModule();
+        CompilerTrace.bindNames(module);
         String beforeIr = module.toString();
         String beforeMips = Setting.PRINT_MIPS ? BackEnd.GenerateMips(module, false) : "";
         OptimizeManager.optimize(module);
+        CompilerTrace.captureOptimized(module);
         String afterIr = module.toString();
         String afterMips = Setting.PRINT_MIPS ? BackEnd.GenerateMips(module, true) : "";
         Files.writeString(artifactPath("前", "中间"), beforeIr, StandardCharsets.UTF_8);
         Files.writeString(artifactPath("后", "中间"), afterIr, StandardCharsets.UTF_8);
         if (Setting.PRINT_LLVM) {
-            llvmOutputFile.write((Setting.FINE_TUNING ? afterIr : beforeIr).getBytes(StandardCharsets.UTF_8));
+            llvmOutputFile.write((Setting.OPTIMIZED_OUTPUT ? afterIr : beforeIr).getBytes(StandardCharsets.UTF_8));
         }
         if (Setting.PRINT_MIPS) {
             Files.writeString(artifactPath("前", "目标"), beforeMips, StandardCharsets.UTF_8);
             Files.writeString(artifactPath("后", "目标"), afterMips, StandardCharsets.UTF_8);
-            Files.writeString(MIPS_OUTPUT, Setting.FINE_TUNING ? afterMips : beforeMips, StandardCharsets.UTF_8);
+            Files.writeString(MIPS_OUTPUT, Setting.OPTIMIZED_OUTPUT ? afterMips : beforeMips, StandardCharsets.UTF_8);
         }
     }
 

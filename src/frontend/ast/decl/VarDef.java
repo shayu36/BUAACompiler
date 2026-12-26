@@ -58,8 +58,7 @@ public class VarDef extends Node {
         for (Node component : this.components) {
             if (component instanceof ConstExp constExp) {
                 constExp.Visit();
-                constExp.Compute();
-                depthList.add(constExp.GetValue());
+                depthList.add(constExp.ComputeArrayLength(ident.GetTokenLine()));
             }
         }
 

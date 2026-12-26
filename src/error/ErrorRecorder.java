@@ -2,6 +2,7 @@ package error;
 
 import java.util.ArrayList;
 import java.util.TreeMap;
+import java.util.function.Supplier;
 
 public class ErrorRecorder {
     private static final TreeMap<Integer, Error> errorList = new TreeMap<>();
@@ -19,12 +20,14 @@ public class ErrorRecorder {
         }
     }
 
-    public static void SetStopRecordError() {
+    public static <T> T WithoutRecording(Supplier<T> action) {
+        boolean wasRecording = recordError;
         recordError = false;
-    }
-
-    public static void SetStartRecordError() {
-        recordError = true;
+        try {
+            return action.get();
+        } finally {
+            recordError = wasRecording;
+        }
     }
 
     public static ArrayList<Error> GetErrorList() {

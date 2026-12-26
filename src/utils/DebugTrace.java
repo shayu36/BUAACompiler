@@ -76,7 +76,7 @@ public final class DebugTrace {
     }
 
     private static <T> T Evaluate(Node node, String action, Supplier<T> work) {
-        if (!ENABLED) return work.get();
+        if (!ENABLED && !(CompilerTrace.ENABLED && phase.equals("IR"))) return work.get();
         context.push(node);
         try {
             return work.get();
@@ -121,7 +121,8 @@ public final class DebugTrace {
     public static Declaration DeclarationOf(Symbol symbol) { return declarations.get(symbol); }
 
     public static void Origin(IrValue value) {
-        if (ENABLED && phase.equals("IR") && !context.isEmpty()) origins.putIfAbsent(value, context.peek());
+        if ((ENABLED || CompilerTrace.ENABLED) && phase.equals("IR") && !context.isEmpty())
+            origins.putIfAbsent(value, context.peek());
     }
 
     public static Node OriginOf(IrValue value) { return origins.get(value); }

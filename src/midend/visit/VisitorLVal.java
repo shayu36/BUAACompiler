@@ -29,9 +29,9 @@ public class VisitorLVal {
         ValueSymbol symbol = (ValueSymbol) lval.GetBoundSymbol();
         int dimension = symbol.getDimension();
         if (dimension == 0) {
-            return symbol.getIrValue();
+            return symbol.GetIrValue();
         } else {
-            IrValue pointer = symbol.getIrValue();
+            IrValue pointer = symbol.GetIrValue();
             return new GepInstr(pointer, VisitorExp.VisitExp(lval.GetExp()));
         }
     }
@@ -45,9 +45,9 @@ public class VisitorLVal {
         ValueSymbol symbol = (ValueSymbol) lval.GetBoundSymbol();
         int dimension = symbol.getDimension();
         if (dimension == 0) {
-            return new LoadInstr(symbol.getIrValue());
+            return new LoadInstr(symbol.GetIrValue());
         } else {
-            IrValue pointer = symbol.getIrValue();
+            IrValue pointer = symbol.GetIrValue();
             //没带参数 是指针
             if (lval.GetExp() == null) {
                 return new GepInstr(pointer, new IrConstantInt(0));

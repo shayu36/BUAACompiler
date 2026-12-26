@@ -4,17 +4,23 @@ import midend.MidEnd;
 import utils.IOhandler;
 import utils.DebugTrace;
 import utils.ConsoleView;
+import utils.CompilerTrace;
 
 import java.io.IOException;
 
 public class Compiler {
     public static void main(String[] args) throws IOException {
         DebugTrace.Phase("START", "");
+        String status = "编译中断，以下仅包含本次输入和中断前已执行的步骤";
         try {
             Compile();
+            status = ErrorRecorder.HaveNoError() ? "本次编译完成"
+                : "源程序有错误，跳过 IR 优化和后端生成。错误位置 " + ErrorRecorder.GetErrorList();
         } catch (RuntimeException | IOException failure) {
             DebugTrace.Failure(failure, "编译入口");
             throw failure;
+        } finally {
+            CompilerTrace.finish(status);
         }
     }
 

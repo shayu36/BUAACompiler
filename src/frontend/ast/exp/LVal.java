@@ -20,6 +20,7 @@ public class LVal extends ComputeExp {
     // LVal -> Ident [ '[' Exp ']' ]
     // Keep the declaration visible at this use, before later declarations enter the table.
     private Symbol boundSymbol;
+    private boolean invalidIndex;
 
     public LVal() {
         super(SyntaxType.LVAL_EXP);
@@ -48,6 +49,7 @@ public class LVal extends ComputeExp {
     @Override
     public void Visit() {
         super.Visit();
+        this.invalidIndex = false;
         
         Ident ident = GetIdent();
         String name = ident.GetTokenString();
@@ -55,11 +57,12 @@ public class LVal extends ComputeExp {
         Symbol symbol = this.boundSymbol;
         DebugTrace.Binding(this, symbol, SymbolManger.GetCurrentScopeId());
         if (symbol == null) {
-            SymbolManger.CheckNameUndefineError(name, ident.GetTokenLine());
+            ErrorRecorder.AddError(new Error(ErrorType.NAME_UNDEFINED, ident.GetTokenLine()));
             return;
         }
         
-        if (components.size() <= 1) {
+        Exp index = GetExp();
+        if (index == null) {
             if (symbol instanceof FuncSymbol) {
                 ErrorRecorder.AddError(new Error(ErrorType.FUNC_PARAM_TYPE_NOT_MATCH, ident.GetTokenLine()));
             }
@@ -73,6 +76,7 @@ public class LVal extends ComputeExp {
             default -> false;
         };
         if (!isArray) {
+            this.invalidIndex = true;
             ErrorRecorder.AddError(new Error(
                 ErrorType.FUNC_PARAM_TYPE_NOT_MATCH,
                 ident.GetTokenLine()
@@ -80,9 +84,9 @@ public class LVal extends ComputeExp {
             return;
         }
         
-        Exp exp = (Exp) components.get(2);
-        String expType = exp.GetExpType();
-        if (!"INT".equals(expType) && !"ERROR".equals(expType)) {
+        String indexType = index.GetExpType();
+        this.invalidIndex = !"INT".equals(indexType);
+        if (this.invalidIndex && !"ERROR".equals(indexType)) {
             ErrorRecorder.AddError(new Error(
                 ErrorType.FUNC_PARAM_TYPE_NOT_MATCH,
                 ident.GetTokenLine()
@@ -94,7 +98,7 @@ public class LVal extends ComputeExp {
     public void Compute() {
         Symbol symbol = this.boundSymbol;
 
-        if (symbol instanceof ValueSymbol valueSymbol && valueSymbol.IsConst()) {
+        if (!this.invalidIndex && symbol instanceof ValueSymbol valueSymbol && valueSymbol.IsConst()) {
             // 普通常量
             if (this.components.size() == 1) {
                 this.isConst = true;
@@ -126,7 +130,7 @@ public class LVal extends ComputeExp {
     @Override
     public String GetExpType() {
         Symbol symbol = this.boundSymbol;
-        if (symbol == null) {
+        if (symbol == null || this.invalidIndex) {
             return "ERROR";
         }
         

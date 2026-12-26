@@ -1,12 +1,10 @@
 package midend.symbol;
 
-import error.Error;
-import error.ErrorRecorder;
-import error.ErrorType;
 import midend.llvm.type.IrBaseType;
 import midend.llvm.value.IrFunction;
 
 import java.util.ArrayList;
+import java.util.List;
 
 public class SymbolManger {
     private static SymbolTable rootSymbolTable;
@@ -69,33 +67,34 @@ public class SymbolManger {
         return GetIOFunction(name);
     }
     
-    private static Symbol GetIOFunction(String name) {
+    private static FuncSymbol GetIOFunction(String name) {
+        // 内置函数也保存正式的形参类型，顺序与调用时的实参一一对应。
         return switch (name) {
-            case "get_int" -> {
-                FuncSymbol symbol = new FuncSymbol(name, SymbolType.INT_FUNC, new ArrayList<>());
-                // 只声明不定义：new IrFunction 不会注册进模块（注册是 GetNewFunctionIr 的事）
-                symbol.setIrValue(new IrFunction("@" + name, IrBaseType.INT32));
-                yield symbol;
-            }
-            case "get_char" -> {
-                FuncSymbol symbol = new FuncSymbol(name, SymbolType.CHAR_FUNC, new ArrayList<>());
-                symbol.setIrValue(new IrFunction("@" + name, IrBaseType.INT8));
-                yield symbol;
-            }
-            case "get_string", "put_int", "put_char",
-                 "put_string", "put_str" -> {
-                FuncSymbol symbol = new FuncSymbol(name, SymbolType.VOID_FUNC, new ArrayList<>());
-                symbol.setIrValue(new IrFunction("@" + name, IrBaseType.VOID));
-                yield symbol;
-            }
+            case "get_int" -> CreateIOFunction(name, SymbolType.INT_FUNC, IrBaseType.INT32);
+            case "get_char" -> CreateIOFunction(name, SymbolType.CHAR_FUNC, IrBaseType.INT8);
+            case "get_string" -> CreateIOFunction(name, SymbolType.VOID_FUNC, IrBaseType.VOID,
+                new Symbol("buffer", SymbolType.CHAR_ARRAY), new Symbol("max_len", SymbolType.INT));
+            case "put_int" -> CreateIOFunction(name, SymbolType.VOID_FUNC, IrBaseType.VOID,
+                new Symbol("value", SymbolType.INT));
+            case "put_char" -> CreateIOFunction(name, SymbolType.VOID_FUNC, IrBaseType.VOID,
+                new Symbol("value", SymbolType.CHAR));
+            case "put_string", "put_str" -> CreateIOFunction(name, SymbolType.VOID_FUNC, IrBaseType.VOID,
+                new Symbol("str", SymbolType.CHAR_ARRAY));
             default -> null;
         };
     }
-    
-    public static void CheckNameUndefineError(String name, int line) {
-        if (GetSymbol(name) == null) {
-            ErrorRecorder.AddError(new Error(ErrorType.NAME_UNDEFINED, line));
-        }
+
+    /**
+     * 建立内置函数的语义签名和 IR 调用目标。
+     * name 是函数名，functionType 是语义返回类型，irReturnType 是相应的 IR 返回类型，
+     * formalParams 是按函数原型顺序排列的形参。形参只用于签名检查。
+     */
+    private static FuncSymbol CreateIOFunction(String name, SymbolType functionType,
+                                               IrBaseType irReturnType, Symbol... formalParams) {
+        FuncSymbol symbol = new FuncSymbol(name, functionType, new ArrayList<>(List.of(formalParams)));
+        // 构造调用目标，模块中的运行库声明仍由 IrModule 统一维护。
+        symbol.SetIrValue(new IrFunction("@" + name, irReturnType));
+        return symbol;
     }
     
     public static Symbol GetSymbolInCurrentScope(String name) {

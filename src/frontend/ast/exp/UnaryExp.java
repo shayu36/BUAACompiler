@@ -122,7 +122,7 @@ public class UnaryExp extends ComputeExp {
             // (
             AddNode(new TokenNode());
             // FuncRParams
-            if (IsExpStmt()) {
+            if (CanStartExp()) {
                 AddNode(new FuncRealParamS());
             }
             // )
@@ -190,10 +190,9 @@ public class UnaryExp extends ComputeExp {
             return;
         }
 
-        // 如果是函数，检查参数
+        // 普通函数和内置函数都按符号表中的形参签名检查，先查个数，再逐个查类型。
         if (symbol instanceof FuncSymbol funcSymbol) {
-            if(!funcSymbol.isIO()){
-            this.CheckFuncParam(funcSymbol, line);}
+            this.CheckFuncParam(funcSymbol, line);
         }
     }
     

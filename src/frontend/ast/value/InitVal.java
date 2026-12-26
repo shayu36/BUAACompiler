@@ -45,6 +45,14 @@ public class InitVal extends Node {
         }
     }
 
+    @Override
+    public void Visit() {
+        super.Visit();
+        for (Exp exp : GetExpList()) {
+            exp.GetExpType();
+        }
+    }
+
     public boolean HaveStringConst() {
         return this.components.get(0) instanceof StringConst;
     }

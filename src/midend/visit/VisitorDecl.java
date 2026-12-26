@@ -59,13 +59,13 @@ public class VisitorDecl {
                 new IrPointerType(GetSymbolIrType(valueSymbol)),
                 GetValueConstant(valueSymbol)
             );
-            valueSymbol.setIrValue(irGlobalValue);
+            valueSymbol.SetIrValue(irGlobalValue);
         }
         //局部的声明
         else {
             AllocateInstr allocateInstr = new AllocateInstr(GetSymbolIrType(valueSymbol), false);
             IrBuilder.AddInstrToEntryBlock(allocateInstr);
-            valueSymbol.setIrValue(allocateInstr);
+            valueSymbol.SetIrValue(allocateInstr);
             //简单变量
             if (valueSymbol.getDimension() == 0) {
                 new StoreInstr(GetValueConstant(valueSymbol), allocateInstr);
@@ -108,17 +108,18 @@ public class VisitorDecl {
                 new IrPointerType(GetSymbolIrType(valueSymbol)),
                 GetValueConstant(valueSymbol)
             );
-            valueSymbol.setIrValue(irGlobalValue);
+            valueSymbol.SetIrValue(irGlobalValue);
         }
         //局部的声明
         else {
             AllocateInstr allocateInstr = new AllocateInstr(GetSymbolIrType(valueSymbol), false);
             IrBuilder.AddInstrToEntryBlock(allocateInstr);
-            valueSymbol.setIrValue(allocateInstr);
+            valueSymbol.SetIrValue(allocateInstr);
             //简单变量
             if (valueSymbol.getDimension() == 0) {
                 if (varDef.HaveInitVal()) {
                     IrValue initValue = VisitorExp.VisitExp(varDef.GetInitVal().GetExpList().get(0));
+                   //下面应对的是char c=56;
                     new StoreInstr(MatchStoreValueType(initValue, allocateInstr.GetTargetType()), allocateInstr);
                 }
             }

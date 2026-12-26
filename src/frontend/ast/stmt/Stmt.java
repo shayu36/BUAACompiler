@@ -34,6 +34,9 @@ public class Stmt extends Node {
     //      | 'printf' '(' StringConst { ',' Exp } ')' ';'
     private final Map<Integer, Integer> caseNumberList = new HashMap<>();
     private StmtType stmtType;
+    private Cond ifCondition;
+    private Stmt thenBranch;
+    private Stmt elseBranch;
     private int defaultCount = 0;
     
     public Stmt() {
@@ -53,18 +56,13 @@ public class Stmt extends Node {
             case PRINTFTK -> this.ParsePrintStmt();
             case SEMICN -> this.ParseExpStmt();
             default -> {
-                SetBackPoint();
-                ErrorRecorder.SetStopRecordError();
-                Node node = new Exp();
-                node.ParseWithTrace();
-                
-                if (GetCurrentTokenType().equals(TokenType.ASSIGN)) {
-                    GoToBackPoint();
-                    ErrorRecorder.SetStartRecordError();
+                boolean isAssignment = Speculate(() -> {
+                    new Exp().ParseWithTrace();
+                    return GetCurrentTokenType() == TokenType.ASSIGN;
+                });
+                if (isAssignment) {
                     this.AssignStmt();
                 } else {
-                    GoToBackPoint();
-                    ErrorRecorder.SetStartRecordError();
                     this.ParseExpStmt();
                 }
             }
@@ -82,16 +80,19 @@ public class Stmt extends Node {
         this.stmtType = StmtType.IfStmt;
         AddNode(new TokenNode());//if
         AddNode(new TokenNode());//(
-        AddNode(new Cond());//Cond
+        this.ifCondition = new Cond();
+        AddNode(this.ifCondition);
         if (GetCurrentTokenType().equals(TokenType.RPARENT)) {
             AddNode(new TokenNode());//)
         } else {
             AddMissRParentError();
         }
-        AddNode(new Stmt());
+        this.thenBranch = new Stmt();
+        AddNode(this.thenBranch);
         if (GetCurrentTokenType().equals(TokenType.ELSETK)) {
             AddNode(new TokenNode());//else
-            AddNode(new Stmt());
+            this.elseBranch = new Stmt();
+            AddNode(this.elseBranch);
         }
     }
     
@@ -154,7 +155,7 @@ public class Stmt extends Node {
         this.stmtType = StmtType.ReturnStmt;
         TokenNode returnToken = new TokenNode();
         AddNode(returnToken);//return
-        if (IsExpStmt()) {
+        if (CanStartExp()) {
             AddNode(new Exp());
         }
         if (GetCurrentTokenType().equals(TokenType.SEMICN)) {
@@ -188,7 +189,7 @@ public class Stmt extends Node {
     
     private void ParseExpStmt() {
         this.stmtType = StmtType.ExpStmt;
-        if (IsExpStmt()) {
+        if (CanStartExp()) {
             AddNode(new Exp());
         }
         if (GetCurrentTokenType().equals(TokenType.SEMICN)) {
@@ -221,24 +222,23 @@ public class Stmt extends Node {
             Exp exp = (Exp) components.get(2);
             lval.Visit();
             exp.Visit();
-            Symbol symbol = SymbolManger.GetSymbol(
-                lval.GetIdent().GetTokenString()
-            );
+            String rightType = exp.GetExpType();
+            Symbol symbol = lval.GetBoundSymbol();
             if (symbol == null) {
                 return;
             }
-            SymbolType lvaltype = symbol.GetSymbolType();
-            String exptype = exp.GetExpType();
-            DebugTrace.Semantic(this, "赋值检查，声明类型=" + lvaltype + "，右侧类型=" + exptype +
-                "，左值可修改=" + !lvaltype.IsConst());
+            String leftType = lval.GetExpType();
+            SymbolType symbolType = symbol.GetSymbolType();
+            DebugTrace.Semantic(this, "赋值检查，声明类型=" + symbolType + "，右侧类型=" + rightType +
+                "，左值可修改=" + !symbolType.IsConst());
             int line = lval.GetIdent().GetTokenLine();
-            if (lvaltype.IsConst()) {
+            if (symbolType.IsConst()) {
                 ErrorRecorder.AddError(new Error(
                     ErrorType.CHANGE_CONST_VALUE,
                     line
                 ));
-            } else if ("VOID_FUNC".equals(exptype) ||
-                (!lval.GetExpType().equals(exptype) && !"ERROR".equals(exptype))) {
+            } else if (!"ERROR".equals(leftType) && !"ERROR".equals(rightType) &&
+                !leftType.equals(rightType)) {
                 ErrorRecorder.AddError(new Error(
                     ErrorType.FUNC_PARAM_TYPE_NOT_MATCH,
                     line
@@ -261,7 +261,7 @@ public class Stmt extends Node {
             }
             //Cond必须是int类型
             CheckConditionType(
-                (Cond) components.get(2),
+                GetIfStmtCond(),
                 ((TokenNode) components.get(0)).GetTokenLine()
             );
         } else if (stmtType == StmtType.WhileStmt) {
@@ -347,7 +347,8 @@ public class Stmt extends Node {
             }
             TokenNode returnToken = (TokenNode) components.get(0);
             //return Exp;的情况
-            if (components.get(1) instanceof Exp returnExp) {
+            if (ReturnStmtHaveExp()) {
+                Exp returnExp = GetReturnStmtExp();
                 String functionType = SymbolManger.GetFuncType();//当前函数的返回类型
                 //return void报错
                 if (functionType.equals("void")) {
@@ -448,19 +449,19 @@ public class Stmt extends Node {
     }
     
     public Cond GetIfStmtCond() {
-        return (Cond) this.components.get(2);
+        return this.ifCondition;
     }
     
     public Stmt GetIfStmtIfStmt() {
-        return (Stmt) this.components.get(4);
+        return this.thenBranch;
     }
     
     public boolean IfStmtHaveElse() {
-        return this.components.size() > 5;
+        return this.elseBranch != null;
     }
     
     public Stmt GetIfStmtElseStmt() {
-        return (Stmt) this.components.get(6);
+        return this.elseBranch;
     }
     
     public Cond GetWhileStmtCond() {
@@ -508,7 +509,7 @@ public class Stmt extends Node {
     }
     
     public boolean ReturnStmtHaveExp() {
-        return this.components.get(1) instanceof Exp;
+        return this.components.size() > 1 && this.components.get(1) instanceof Exp;
     }
     
     public Exp GetReturnStmtExp() {

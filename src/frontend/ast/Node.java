@@ -9,6 +9,7 @@ import frontend.lexer.TokenType;
 import utils.DebugTrace;
 
 import java.util.ArrayList;
+import java.util.function.Supplier;
 
 public abstract class Node {
     private static TokenStream tokenStream;
@@ -69,14 +70,11 @@ public abstract class Node {
         return sb.toString();
     }
     
-    protected boolean IsExpStmt() {
-        return GetCurrentTokenType().equals(TokenType.IDENFR) ||
-            GetCurrentTokenType().equals(TokenType.INTCON) ||
-            GetCurrentTokenType().equals(TokenType.CHARCON) ||
-            GetCurrentTokenType().equals(TokenType.PLUS) ||
-            GetCurrentTokenType().equals(TokenType.MINU) ||
-            GetCurrentTokenType().equals(TokenType.NOT) ||
-            GetCurrentTokenType().equals(TokenType.LPARENT);
+    protected boolean CanStartExp() {
+        return switch (GetCurrentTokenType()) {
+            case IDENFR, INTCON, CHARCON, PLUS, MINU, NOT, LPARENT -> true;
+            default -> false;
+        };
     }
     
     public void Read() {
@@ -87,12 +85,14 @@ public abstract class Node {
         return tokenStream.Peek(peekStep);
     }
     
-    protected void SetBackPoint() {
-        tokenStream.SetBackPoint();
-    }
-    
-    protected void GoToBackPoint() {
-        tokenStream.GoToBackPoint();
+    protected <T> T Speculate(Supplier<T> probe) {
+        TokenStream stream = tokenStream;
+        stream.SetBackPoint();
+        try {
+            return ErrorRecorder.WithoutRecording(probe);
+        } finally {
+            stream.GoToBackPoint();
+        }
     }
     
     protected void AddMissSemicnError() {

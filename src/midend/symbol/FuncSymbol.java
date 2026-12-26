@@ -25,7 +25,7 @@ public class FuncSymbol extends Symbol {
         return irValue;
     }
     
-    public void setIrValue(IrValue irValue) {
+    public void SetIrValue(IrValue irValue) {
         this.irValue = irValue;
     }
     

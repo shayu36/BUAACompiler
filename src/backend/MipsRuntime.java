@@ -2,17 +2,27 @@ package backend;
 
 import java.util.EnumSet;
 
+/**
+ * 为输入输出生成辅助汇编。整数输出可以直接发系统调用，其余按实际出现的功能补充字节读取、
+ * 整行解析和原始字节输出代码。
+ */
 final class MipsRuntime {
+    /** 把整数、字符和字符串的输入与输出分为六种，记录哪些辅助例程最终要写进汇编。 */
     enum Builtin {
         GET_CHAR("get_char"), GET_INT("get_int"), GET_STRING("get_string"),
         PUT_CHAR("put_char"), PUT_INT("put_int"), PUT_STRING("put_string");
 
         final String label;
 
+        /** 在库函数名前加内部前缀，生成调用点和例程入口共同使用的标签。 */
         Builtin(String name) {
             label = "__sysy_" + name;
         }
 
+        /**
+         * 将中间代码里的函数名映射到相应的输入输出功能，字符串输出的两个名字共用同一实现。
+         * 其余名字走普通函数传参流程。
+         */
         static Builtin forFunction(String name) {
             return switch (name) {
                 case "@get_char" -> GET_CHAR;
@@ -28,6 +38,7 @@ final class MipsRuntime {
 
     private final EnumSet<Builtin> used = EnumSet.noneOf(Builtin.class);
 
+    /** 输出整数直接设系统调用号为 1。其他功能在使用集合里登记一次，每个调用点都发出带链接跳转。 */
     void call(MipsModule mips, Builtin builtin) {
         if (builtin == Builtin.PUT_INT) {
             mips.immediate("$v0", 1);
@@ -38,15 +49,22 @@ final class MipsRuntime {
         }
     }
 
+    /**
+     * 根据已登记的输入输出种类拼接辅助例程。各输入例程共用单字节读取和预读缓冲，
+     * 整数与字符串在此基础上分别完成数值累积和行处理。
+     * 输出例程按实际字节数写数据。每种辅助例程只生成一份，多个使用位置跳到同一入口。
+     */
     void emit(MipsModule mips) {
         if (used.contains(Builtin.GET_CHAR) || used.contains(Builtin.GET_INT) ||
             used.contains(Builtin.GET_STRING)) {
+            // 先检查有没有上次预读留下的字节。有就取走并清空标记，
+            // 否则用系统调用号 14 从标准输入读一个字节，读不到时返回负一。
             mips.data.append("""
                 .align 2
                 __sysy_pending_byte: .word -1
                 __sysy_input_byte: .space 1
                 """);
-            // All input uses the same byte stream, including when calls are mixed.
+            // 预读槽以负一表示空。取走一个有效字节后立即把槽复位，下次读取就会继续访问标准输入。
             mips.text.append("""
                 __sysy_get_char:
                     lw $v0, __sysy_pending_byte
@@ -74,8 +92,9 @@ final class MipsRuntime {
                 """);
         }
         if (used.contains(Builtin.GET_INT)) {
-            // Match fgets with the library's 512-byte buffer, including space for its NUL.
-            // Accumulate modulo 2^32 so INT_MIN works.
+            // 读整数先另存返回地址，以便反复调用读字节例程。跳过前导空白，记录正负号，
+            // 每读一位就把累计值乘 10 再加本位。
+            // 读到非数字后继续消耗本行，最后乘回符号。计数器把本轮最多读取的字节数限定为 511。
             mips.text.append("""
                 __sysy_get_int:
                     move $t8, $ra
@@ -141,7 +160,8 @@ final class MipsRuntime {
                 """);
         }
         if (used.contains(Builtin.GET_STRING)) {
-            // Nonpositive capacity is a no-op; positive calls leave room for the NUL.
+            // 字符串按字节写入并给末尾的零留一格。空间用完后仍继续读到行尾，有两格余量时才补换行和结束零。
+            // 遇到回车会再读一个字节判断是否紧跟换行。若读到的是下一行的首字节，就暂存给下次输入。
             mips.text.append("""
                 __sysy_get_string:
                     move $t8, $ra
@@ -190,6 +210,8 @@ final class MipsRuntime {
                 """);
         }
         if (used.contains(Builtin.PUT_CHAR)) {
+            // 字符输出先把低八位写到单字节缓冲区，再通过系统调用号 15 向标准输出写一个字节，
+            // 保留原始编码。
             mips.data.append("__sysy_output_byte: .space 1\n");
             mips.text.append("""
                 __sysy_put_char:
@@ -204,7 +226,7 @@ final class MipsRuntime {
                 """);
         }
         if (used.contains(Builtin.PUT_STRING)) {
-            // Use the raw stdout syscall to preserve the bytes in char arrays.
+            // 字符串输出保留首地址，再另用指针向后找结束零。两个地址之差就是要写出的字节数，末尾的零不输出。
             mips.text.append("""
                 __sysy_put_string:
                     move $a1, $a0

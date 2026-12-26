@@ -31,7 +31,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 
-/** Source-aligned, console-only stage results. All AST and symbol access is read-only. */
+/** Console-only stage results; IR preserves basic-block order with source annotations. */
 public final class ConsoleView {
     private static List<String> source = List.of();
     private static final Set<String> STRUCTURAL = Set.of("CompUnit", "Decl", "VarDecl", "ConstDecl",
@@ -181,24 +181,28 @@ public final class ConsoleView {
 
     public static void PrintIr(IrModule module) {
         if (!DebugTrace.Show("IR")) return;
-        Map<Integer, List<String>> rows = new TreeMap<>();
-        for (IrValue value : module.GetGlobalValues()) AddIr(rows, value, "全局：" + value);
+        System.err.println("\n=== 未优化 IR · 按函数/基本块内顺序排列，L 为来源源码行 ===");
+        for (IrValue value : module.GetGlobalValues()) PrintIrValue(value, "全局：" + value, "");
         module.GetStringConstants().stream().sorted(Comparator.comparing(IrValue::GetIrName))
-            .forEach(value -> AddIr(rows, value, "字符串：" + value));
+            .forEach(value -> PrintIrValue(value, "字符串：" + value, ""));
         for (IrFunction function : module.GetFunctions()) {
-            AddIr(rows, function, "函数 " + function.GetIrName() + "，返回 " + function.GetReturnType());
+            PrintIrValue(function, "函数 " + function.GetIrName() + "，返回 " + function.GetReturnType(), "");
             for (IrBasicBlock block : function.GetBasicBlocks()) {
+                System.err.println("  " + function.GetIrName() + "/" + block.GetIrName() + ":");
+                // 来源行只作标注，不能用于重排循环回跳等指令。
                 for (Instr instr : block.GetInstrList()) {
-                    AddIr(rows, instr, function.GetIrName() + "/" + block.GetIrName() + "  " + instr);
+                    PrintIrValue(instr, instr.toString(), "    ");
                 }
             }
         }
-        PrintSource("未优化 IR · 函数/基本块 后是实际生成的指令", rows);
     }
 
-    private static void AddIr(Map<Integer, List<String>> rows, IrValue value, String text) {
+    private static void PrintIrValue(IrValue value, String text, String indent) {
         Node origin = DebugTrace.OriginOf(value);
-        Add(rows, origin == null ? 0 : origin.GetTraceLine(), text);
+        int line = origin == null ? 0 : origin.GetTraceLine();
+        if (line > 0 && !DebugTrace.ShowLine(line)) return;
+        String location = line > 0 ? "L" + line : "无源码行";
+        System.err.println(indent + "[" + location + "] " + text);
     }
 
     private static void Add(Map<Integer, List<String>> rows, int line, String text) {

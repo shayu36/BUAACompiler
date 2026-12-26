@@ -25,7 +25,7 @@ public class VisitorFuncDef {
     private static void VisitFuncDefBody(FuncDef funcDef) {
         FuncSymbol funcSymbol = (FuncSymbol) SymbolManger.GetSymbol(funcDef.GetIdent().GetTokenString());
         IrFunction irFunction = IrBuilder.GetNewFunctionIr(funcDef.GetIdent().GetTokenString(), GetIrType(funcSymbol.GetSymbolType()));
-        funcSymbol.setIrValue(irFunction);
+        funcSymbol.SetIrValue(irFunction);
         SymbolManger.GoToSonSymbolTable();
         //加入形参Ir
         ArrayList<Symbol> paramSymbolList = funcSymbol.GetFormalParamList();
@@ -42,12 +42,12 @@ public class VisitorFuncDef {
             // 2026 方案2：数组形参不 alloca——参数本身就是传入的首地址（i32*/i8*）
             if (symbol.GetSymbolType().equals(SymbolType.INT_ARRAY) ||
                 symbol.GetSymbolType().equals(SymbolType.CHAR_ARRAY)) {
-                ((ValueSymbol) symbol).setIrValue(irParameter);
+                ((ValueSymbol) symbol).SetIrValue(irParameter);
             } else {
                 AllocateInstr allocateInstr = new AllocateInstr(irParameter.GetIrType(), false);
                 IrBuilder.AddInstrToEntryBlock(allocateInstr);
                 StoreInstr storeInstr = new StoreInstr(irParameter, allocateInstr);
-                ((ValueSymbol) symbol).setIrValue(allocateInstr);
+                ((ValueSymbol) symbol).SetIrValue(allocateInstr);
             }
         }
         

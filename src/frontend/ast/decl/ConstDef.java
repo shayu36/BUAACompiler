@@ -50,9 +50,7 @@ public class ConstDef extends Node {
             component.Visit();
             if (component instanceof ConstExp constExp) {
                 dimension++;
-                // 计算维度信息
-                constExp.Compute();
-                depthList.add(constExp.GetValue());
+                depthList.add(constExp.ComputeArrayLength(ident.GetTokenLine()));
             } else if (component instanceof ConstInitVal constInitVal) {
                 initValueList = constInitVal.GetInitValueList();
             }

@@ -27,11 +27,11 @@ public class ValueSymbol extends Symbol {
         this.valueList = new ArrayList<>();
     }
     
-    public IrValue getIrValue() {
+    public IrValue GetIrValue() {
         return irValue;
     }
     
-    public void setIrValue(IrValue irValue) {
+    public void SetIrValue(IrValue irValue) {
         this.irValue = irValue;
     }
     
