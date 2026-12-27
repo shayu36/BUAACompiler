@@ -15,7 +15,6 @@ import midend.symbol.Symbol;
 import midend.symbol.SymbolManger;
 import midend.symbol.SymbolType;
 import midend.symbol.ValueSymbol;
-import utils.DebugTrace;
 
 import java.util.ArrayList;
 
@@ -173,7 +172,6 @@ public class UnaryExp extends ComputeExp {
         int line = ident.GetTokenLine();
         this.boundSymbol = SymbolManger.GetSymbol(identName);
         Symbol symbol = this.boundSymbol;
-        DebugTrace.Binding(this, symbol, SymbolManger.GetCurrentScopeId());
         
         if (symbol == null) {
             ErrorRecorder.AddError(new Error(ErrorType.NAME_UNDEFINED, line));
@@ -234,8 +232,6 @@ public class UnaryExp extends ComputeExp {
                 case CHAR_ARRAY -> "CHAR_ARRAY".equals(realType);
                 default -> false;
             };
-            DebugTrace.Semantic(this, "实参 " + (i + 1) + "，期望=" + formalSymbolType +
-                "，实际=" + realType + "，匹配=" + typeMatch);
             if (!typeMatch && !"ERROR".equals(realType)) {
                 ErrorRecorder.AddError(new Error(
                     ErrorType.FUNC_PARAM_TYPE_NOT_MATCH,

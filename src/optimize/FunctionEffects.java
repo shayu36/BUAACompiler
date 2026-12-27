@@ -5,18 +5,13 @@ import midend.llvm.instr.*;
 import midend.llvm.value.*;
 import java.util.*;
 
-/**
- * 通过函数自身的内存读写和调用关系，筛出结果只由标量参数决定的函数。这个结论用于调用求值、
- * 循环缓存和跨调用的内存复用。
- */
+/** 判断一次调用的结果能否由标量实参确定。只有确认没有外部读写等影响，才考虑提前求值或复用上次调用的结果。 */
 public final class FunctionEffects {
     private final Set<IrFunction> pure = new HashSet<>();
 
     /**
-     * 先根据函数自身是否只操作局部数据建立候选集合。若候选函数调用了集合外的函数，
-     * 就把它从集合中剔除。
-     * 重复检查直到集合稳定，使外部读写与输入输出的影响沿调用关系传播。
-     * 只互相调用且自身检查都通过的一组函数可以留在集合中。
+     * 先检查每个函数自己的操作，再沿调用关系排除不符合条件的函数。
+     * 一个函数被排除后，调用它的函数也要重新检查，直到一整轮都没有变化。
      */
     public FunctionEffects(IrModule module) {
         for (IrFunction function : module.GetFunctions()) {
@@ -28,6 +23,7 @@ public final class FunctionEffects {
             for (IrFunction function : new ArrayList<>(pure)) {
                 for (IrBasicBlock block : function.GetBasicBlocks()) {
                     for (Instr instr : block.GetInstrList()) {
+                        // 即使本函数只操作局部变量，被调函数仍可能影响外部状态。只要有一次调用不在候选集合里，就把调用者也移出。
                         if (instr instanceof CallInstr call && !pure.contains(call.GetTargetFunction())) {
                             changed |= pure.remove(function);
                         }
@@ -37,15 +33,12 @@ public final class FunctionEffects {
         } while (changed);
     }
 
-    /** 查询函数经过多轮剔除后是否还在集合中。纯递归只调用自身时，递归关系本身不会使它出局。 */
+    /** 看函数经过全部检查后是否仍在集合中。仅仅调用自己不会让一个纯递归函数失去资格。 */
     public boolean isPure(IrFunction function) {
         return pure.contains(function);
     }
 
-    /**
-     * 检查函数体是否只读写独立的局部标量。指针参数、数组寻址、
-     * 输入输出和外部内存访问都会使函数退出候选。后面再单独检查它调用了谁。
-     */
+    /** 先筛出只读写独立局部标量且有返回值的函数。指针形参、数组取址、输入输出和访问其他内存都会让本次检查失败。 */
     private boolean locallyPure(IrFunction function) {
         if (function.GetBasicBlocks().isEmpty() || function.GetReturnType().IsVoidType()) return false;
         for (IrParameter parameter : function.GetParameterList()) {

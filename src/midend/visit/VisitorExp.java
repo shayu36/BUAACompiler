@@ -28,24 +28,15 @@ import midend.llvm.value.IrValue;
 import midend.symbol.FuncSymbol;
 import midend.symbol.Symbol;
 import midend.symbol.SymbolManger;
-import utils.DebugTrace;
 
 import java.util.ArrayList;
 
 public class VisitorExp {
     public static IrValue VisitExp(Exp exp) {
-        return DebugTrace.Value(exp, "表达式求值", () -> VisitExpBody(exp));
-    }
-
-    private static IrValue VisitExpBody(Exp exp) {
         return VisitAddExp(exp.GetAddExp());
     }
     
     public static IrValue VisitAddExp(AddExp addExp) {
-        return DebugTrace.Value(addExp, "加减表达式", () -> VisitAddExpBody(addExp));
-    }
-
-    private static IrValue VisitAddExpBody(AddExp addExp) {
         ArrayList<Node> nodeList = addExp.GetNodeList();
         MulExp mulExp1 = (MulExp) nodeList.get(0);
         IrValue irValue1 = VisitMulExp(mulExp1);
@@ -62,10 +53,6 @@ public class VisitorExp {
     }
     
     public static IrValue VisitMulExp(MulExp mulExp) {
-        return DebugTrace.Value(mulExp, "乘除表达式", () -> VisitMulExpBody(mulExp));
-    }
-
-    private static IrValue VisitMulExpBody(MulExp mulExp) {
         ArrayList<Node> nodeList = mulExp.GetNodeList();
         UnaryExp unaryExp1 = (UnaryExp) nodeList.get(0);
         IrValue irValue1 = VisitUnaryExp(unaryExp1);
@@ -83,10 +70,6 @@ public class VisitorExp {
     }
 
     public static IrValue VisitUnaryExp(UnaryExp unaryExp) {
-        return DebugTrace.Value(unaryExp, "一元表达式", () -> VisitUnaryExpBody(unaryExp));
-    }
-
-    private static IrValue VisitUnaryExpBody(UnaryExp unaryExp) {
         //PrimaryExp
         if (unaryExp.IsPrimaryType()) {
             return VisitPrimaryExp(unaryExp.GetPrimaryExp());
@@ -140,10 +123,6 @@ public class VisitorExp {
     }
     
     public static IrValue VisitPrimaryExp(PrimaryExp primaryExp) {
-        return DebugTrace.Value(primaryExp, "基本表达式", () -> VisitPrimaryExpBody(primaryExp));
-    }
-
-    private static IrValue VisitPrimaryExpBody(PrimaryExp primaryExp) {
         //(Exp)
         if (primaryExp.IsExpType()) {
             return VisitExp(primaryExp.GetExp());
@@ -164,16 +143,10 @@ public class VisitorExp {
     }
     
     public static void VisitCond(Cond cond, IrBasicBlock trueBlock, IrBasicBlock falseBlock) {
-        DebugTrace.Run("IR", cond, "条件，真->" + trueBlock.GetIrName() + "，假->" + falseBlock.GetIrName(),
-            () -> VisitLOrExp(cond.GetLOrExp(), trueBlock, falseBlock));
+        VisitLOrExp(cond.GetLOrExp(), trueBlock, falseBlock);
     }
     
     public static void VisitLOrExp(LOrExp lorExp, IrBasicBlock trueBlock, IrBasicBlock falseBlock) {
-        DebugTrace.Run("IR", lorExp, "逻辑或短路，真->" + trueBlock.GetIrName() + "，假->" + falseBlock.GetIrName(),
-            () -> VisitLOrExpBody(lorExp, trueBlock, falseBlock));
-    }
-
-    private static void VisitLOrExpBody(LOrExp lorExp, IrBasicBlock trueBlock, IrBasicBlock falseBlock) {
         ArrayList<LAndExp> landExpList = lorExp.GetLAndExpList();
         for (int i = 0; i < landExpList.size() - 1; i++) {
             IrBasicBlock nextOrBlock = IrBuilder.GetNewBasicBlockIr();
@@ -186,11 +159,6 @@ public class VisitorExp {
     }
     
     public static void VisitLAndExp(LAndExp landExp, IrBasicBlock trueBlock, IrBasicBlock falseBlock) {
-        DebugTrace.Run("IR", landExp, "逻辑与短路，真->" + trueBlock.GetIrName() + "，假->" + falseBlock.GetIrName(),
-            () -> VisitLAndExpBody(landExp, trueBlock, falseBlock));
-    }
-
-    private static void VisitLAndExpBody(LAndExp landExp, IrBasicBlock trueBlock, IrBasicBlock falseBlock) {
         ArrayList<EqExp> eqExpList = landExp.GetEqExpList();
         for (int i = 0; i < eqExpList.size() - 1; i++) {
             IrBasicBlock nextOrBlock = IrBuilder.GetNewBasicBlockIr();
@@ -214,10 +182,6 @@ public class VisitorExp {
     }
     
     public static IrValue VisitEqExp(EqExp eqExp) {
-        return DebugTrace.Value(eqExp, "相等比较", () -> VisitEqExpBody(eqExp));
-    }
-
-    private static IrValue VisitEqExpBody(EqExp eqExp) {
         ArrayList<Node> nodeList = eqExp.GetNodeList();
         RelExp relExp1 = (RelExp) nodeList.get(0);
         IrValue irValue1 = VisitRelExp(relExp1);
@@ -236,10 +200,6 @@ public class VisitorExp {
     }
 
     public static IrValue VisitRelExp(RelExp relExp) {
-        return DebugTrace.Value(relExp, "关系比较", () -> VisitRelExpBody(relExp));
-    }
-
-    private static IrValue VisitRelExpBody(RelExp relExp) {
         ArrayList<Node> nodeList = relExp.GetNodeList();
         AddExp addExp1 = (AddExp) nodeList.get(0);
         IrValue irValue1 = VisitAddExp(addExp1);

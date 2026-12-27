@@ -27,7 +27,6 @@ import midend.symbol.Symbol;
 import midend.symbol.SymbolManger;
 import midend.symbol.SymbolType;
 import midend.symbol.ValueSymbol;
-import utils.DebugTrace;
 
 import java.util.ArrayList;
 
@@ -48,10 +47,6 @@ public class VisitorDecl {
     }
     
     private static void VisitConstDef(ConstDef constDef) {
-        DebugTrace.Run("IR", constDef, "常量声明 " + constDef.GetIdent().GetTokenString(), () -> VisitConstDefBody(constDef));
-    }
-
-    private static void VisitConstDefBody(ConstDef constDef) {
         ValueSymbol valueSymbol = (ValueSymbol) SymbolManger.GetSymbol(constDef.GetIdent().GetTokenString());
         //全局的声明
         if (SymbolManger.IsGlobal()) {
@@ -96,11 +91,7 @@ public class VisitorDecl {
         }
     }
     
-    private static void VisitVarDef(VarDef varDef) {
-        DebugTrace.Run("IR", varDef, "变量声明 " + varDef.GetIdent().GetTokenString(), () -> VisitVarDefBody(varDef));
-    }
-
-    private static void VisitVarDefBody(VarDef varDef) {
+    public static void VisitVarDef(VarDef varDef) {
         ValueSymbol valueSymbol = (ValueSymbol) SymbolManger.GetSymbol(varDef.GetIdent().GetTokenString());
         //全局的声明 + static 局部变量（static 跨调用持久 → 同样走全局变量，天然只初始化一次）
         if (SymbolManger.IsGlobal() || IsStaticSymbol(valueSymbol)) {

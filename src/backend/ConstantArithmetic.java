@@ -2,18 +2,11 @@ package backend;
 
 import java.math.BigInteger;
 
-/**
- * 在编译时分析固定乘数或除数，把运行时运算改写为移位、加减或取乘积高位。取余还要保留原被除数，
- * 最后减去商与除数的积。
- */
+/** 编译时先看乘数或除数的二进制形式，再决定运行时是移位、加减，还是用乘积的高位求商。 */
 final class ConstantArithmetic {
-    /** 常量算术只在翻译当前指令时选择方案，所有计算结果写入本次汇编缓冲区，工具类本身不保存运算状态。 */
     private ConstantArithmetic() { }
 
-    /**
-     * 将当前结果乘回常数。乘零直接清零，乘二的幂左移相应位数，乘数为负再取负，
-     * 其余先尝试用移位加减组合。
-     */
+    /** 求余数时要把商乘回除数。乘零直接清零，乘二的幂用左移，负乘数再取相反数，其余乘数先试移位和加减的组合。 */
     static void multiply(MipsModule mips, int value) {
         if (value == 0) { mips.instruction("move", "$t0", "$zero"); return; }
         long magnitude = Math.abs((long) value);
@@ -27,11 +20,7 @@ final class ConstantArithmetic {
         }
     }
 
-    /**
-     * 枚举移位量，检查乘数能否写成二的幂加一、减一或一减二的幂。分别对应移位后加原数、
-     * 移位后减原数和原数减移位结果。
-     * 移位结果暂存在独立寄存器中。即使最终结果与原数共用位置，第二条指令也仍能正确读取原数。
-     */
+    /** 左移若干位相当于乘以二的幂。乘数如果只差一，就在移位结果上加减一次原数。 */
     static boolean multiplySmall(MipsModule mips, String source, String result, int value) {
         if (System.getProperty("compiler.smallMultiply", "on").equalsIgnoreCase("off") ||
             value == 0 || value == 1 || value == -1) return false;
@@ -39,10 +28,12 @@ final class ConstantArithmetic {
             long power = 1L << shift;
             String operation;
             boolean reversed = false;
+            // 最后一种乘数是一减二的幂，减法必须用原数减移位结果，不能把两个操作数放反。
             if (value == (int)(power + 1)) operation = "addu";
             else if (value == (int)(power - 1)) operation = "subu";
             else if (value == (int)(1 - power)) { operation = "subu"; reversed = true; }
             else continue;
+            // 先把移位结果放进临时寄存器。即使源和目标共用一个寄存器，下一条加减仍然能读到原数。
             mips.instruction("sll", "$t1", source, Integer.toString(shift));
             mips.instruction(operation, result, reversed ? source : "$t1", reversed ? "$t1" : source);
             return true;
@@ -51,45 +42,45 @@ final class ConstantArithmetic {
     }
 
     /**
-     * 在编译时根据有符号除数的绝对值选择求商过程。除以一或负一直接得到商，二的幂采用带偏置的移位，
-     * 其他常数用预先计算的乘数和移位量求商。
-     * 求余与求商共用前半段。先保存被除数，再从被除数中减去商与原除数的乘积。
+     * 根据除数的绝对值选择整数除法。除以一直接保留原数，除以二的幂用带修正的右移，其余情况用乘法高位求商。
+     * 先按正除数得到商，除数为负时再把商取反。
      */
     static void divide(MipsModule mips, int divisor, boolean remainder) {
-        // 求商会覆盖原被除数。要求余数时先备份，最后计算原被除数减去商乘除数。
+        // 求商会覆盖被除数。只有还要求余数时才先备份，最后用原被除数减去商与除数的积。
         if (remainder) mips.instruction("move", "$t2", "$t0");
         long magnitude = Math.abs((long) divisor);
         if (magnitude == 1) {
             if (divisor < 0) mips.instruction("subu", "$t0", "$zero", "$t0");
         } else if ((magnitude & (magnitude - 1)) == 0) {
             int shift = Long.numberOfTrailingZeros(magnitude);
-            // 算术右移得到全零或全一的符号掩码，再逻辑右移得到偏置。非负数加零，负数加除数绝对值减一，
-            // 使之后的算术右移按向零截断求商。
+            // 负数算术右移会向下取整，整数除法却要向零取整。先把符号位扩展到整个字，再逻辑右移取出偏置。
+            // 非负数得到零，负数得到除数绝对值减一。加上偏置再右移，负数的商也能向零截断。
             mips.instruction("sra", "$t1", "$t0", "31");
             mips.instruction("srl", "$t1", "$t1", Integer.toString(32 - shift));
             mips.instruction("addu", "$t0", "$t0", "$t1");
             mips.instruction("sra", "$t0", "$t0", Integer.toString(shift));
             if (divisor < 0) mips.instruction("subu", "$t0", "$zero", "$t0");
         } else {
-            // 用足够宽的整数计算放大后的倒数上下界，避免编译期间计算乘数时溢出。
+            // 把倒数放大成整数，算出可选乘数的上下界。分子先用大整数表示，避免左移时丢掉高位。
             int shift = 64 - Long.numberOfLeadingZeros(magnitude - 1);
             BigInteger numerator = BigInteger.ONE.shiftLeft(32 + shift);
             BigInteger denominator = BigInteger.valueOf(magnitude);
             long low = numerator.divide(denominator).longValueExact();
             long high = numerator.add(BigInteger.ONE.shiftLeft(shift + 1)).divide(denominator).longValueExact();
-            // 只要上下界同时减半后仍可区分，就缩小乘数和移位量。最终取上界生成乘法。
+            // 每把乘数减半一次，就少右移一位。上下界再减半就会重合时停下，选当前上界作为乘数。
             while (shift > 0 && (low >> 1) < (high >> 1)) {
                 low >>= 1;
                 high >>= 1;
                 shift--;
             }
+            // 运行时只需乘这个预先算好的数，取乘积的高三十二位，相当于已经去掉了放大时的三十二位。
             mips.immediate("$t1", (int) high);
             mips.instruction("mult", "$t0", "$t1");
             mips.instruction("mfhi", "$t1");
-            // 若乘数按有符号三十二位解释会变成负数，乘积高位会少一个被除数，在这里补回。
+            // 乘数最高位为一时，有符号乘法会把它当成负数。乘积高位因此少了一个被除数，这里把它加回来。
             if (high >= (1L << 31)) mips.instruction("addu", "$t1", "$t1", "$t0");
             if (shift > 0) mips.instruction("sra", "$t1", "$t1", Integer.toString(shift));
-            // 逻辑右移 31 位取原被除数的符号位，被除数为负时补一使商向零截断。除数为负时最后再取反。
+            // 逻辑右移三十一位只留下原被除数的符号位。被除数为负时给商补一，修正取整方向。
             mips.instruction("srl", "$t0", "$t0", "31");
             mips.instruction("addu", "$t0", "$t1", "$t0");
             if (divisor < 0) mips.instruction("subu", "$t0", "$zero", "$t0");

@@ -20,7 +20,7 @@ public class Parser {
     public void GenerateAstTree() {
         Node.SetTokenStream(this.tokenStream);
         this.rootNode = new CompUnit();
-        this.rootNode.ParseWithTrace();
+        this.rootNode.Parse();
     }
 
     public CompUnit GetAstTree() {

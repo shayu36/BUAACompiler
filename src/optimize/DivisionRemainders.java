@@ -5,25 +5,19 @@ import midend.llvm.instr.*;
 import midend.llvm.value.*;
 import java.util.*;
 
-/**
- * 在同一块里找先求商、后求余的组合。若两者操作数相同，用被除数减去商乘除数得到余数，
- * 省去第二次除法。
- */
+/** 同一块里已经算过商时，用商乘回除数，再从被除数里减掉这个乘积，剩下的就是余数。 */
 final class DivisionRemainders {
-    /** 用数值描述常量，用定义它的对象描述变量。这样可以识别分开创建的相等常量。 */
+    /** 判断两次运算能否共用商，先要认出各自的两个操作数。 */
     private record Operand(IrValue value, Integer constant) {
-        /** 读取常量的整数值作为比较依据，其他操作数直接记录原来的值对象。 */
+        /** 常量按数值认，分开创建也能匹配。变量看它们是不是同一个定义产生的值。 */
         static Operand of(IrValue value) {
             return IrSupport.isNumber(value) ? new Operand(null,IrSupport.number(value)) : new Operand(value,null);
         }
     }
-    /** 同时比较是否有符号、被除数和除数。相同的位模式按不同符号解释可能得到不同的商。 */
+    /** 被除数和除数的位置都要对得上。还要区分有无符号，因为最高位为一时，两种除法算出的商可能不同。 */
     private record Key(boolean signed, Operand dividend, Operand divisor) { }
 
-    /**
-     * 顺着每个基本块登记已经出现过的三十二位除法。遇到匹配的取余时，新建乘法和减法，
-     * 替换取余的全部用途，并把新指令放回原位置。
-     */
+    /** 从块头往后记下每一次三十二位除法。走到取余时查这张表，找到对应的商就把取余换成乘法和减法。 */
     static void run(IrFunction function) {
         if (System.getProperty("compiler.divRemReuse","on").equalsIgnoreCase("off")) return;
         for (IrBasicBlock block : function.GetBasicBlocks()) {
@@ -35,18 +29,17 @@ final class DivisionRemainders {
                 if (!divide && !op.equals("srem") && !op.equals("urem")) continue;
                 IrValue dividend = instr.GetUseValueList().get(0), divisor = instr.GetUseValueList().get(1);
                 if (IrSupport.isNumber(divisor) && IrSupport.number(divisor) == 0) continue;
-                // 无符号数对二的幂取余只需要掩码。保留这种取余给后端处理，避免引入乘减两步。
+                // 无符号数对二的幂取余，保留低几位就够了。留给后端做一次按位与，可以省掉这里的乘法和减法。
                 if (op.equals("urem") && IrSupport.isNumber(divisor)) {
                     int d = IrSupport.number(divisor);
                     if ((d & (d-1)) == 0) continue;
                 }
-                // 用有无符号、被除数和除数组成查找键。只记录当前块中已经产生的商，
-                // 确保替换后的乘法在每条执行路径上都取得到商。
+                // 每个块只查自己前面算过的商。程序能执行到这次取余，就一定已经算出了那个商。
                 Key key = new Key(op.charAt(0) == 's',Operand.of(dividend),Operand.of(divisor));
                 if (divide) { quotients.put(key,alu); continue; }
                 AluInstr quotient = quotients.get(key);
                 if (quotient == null) continue;
-                // 在临时块里按计算顺序生成两条指令，再整体插回。这样不会把新指令误接到当前块的终结指令之后。
+                // 先在临时块里依次生成乘法和减法。这样能把两条指令一起放回取余的位置，避免追加到块末的跳转之后。
                 IrBasicBlock temporary = new IrBasicBlock(IrBuilder.GetBasicBlockName(),function);
                 IrFunction savedFunction = IrBuilder.GetCurFunctionIr();
                 IrBasicBlock savedBlock = IrBuilder.GetCurrentBasicBlock();
@@ -61,11 +54,8 @@ final class DivisionRemainders {
                     IrBuilder.SetCurrentBasicBlock(savedBlock);
                 }
                 int index = block.GetInstrList().indexOf(instr);
-                OptimizationTrace.replace(instr, result, "复用同块商，减去商与除数的乘积");
-                if (utils.CompilerTrace.active()) for (Instr generated : temporary.GetInstrList())
-                    utils.CompilerTrace.derive(generated, "商余复用", instr, quotient);
-                // 使用者改读减法的结果，原取余指令被删除。把临时块的指令改属原块，
-                // 再按原位插入以保持先乘后减的顺序。
+
+                // 原来用余数的地方现在读减法结果。删掉取余，再把两条新指令的所属块和插入位置都改回当前块。
                 instr.ModifyAllUsersToNewValue(result);
                 IrSupport.detach(instr);
                 block.GetInstrList().remove(index);

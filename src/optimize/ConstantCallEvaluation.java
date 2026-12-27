@@ -8,19 +8,16 @@ import java.util.*;
 import static optimize.IrSupport.*;
 
 /**
- * 对纯函数尝试两种化简。实参全是常量时，在编译器里沿中间代码模拟执行。
- * 其余情况下若同样的调用一定已经执行过，就复用上一次的结果。
+ * 纯函数的返回值由实参决定。实参都是常量时，编译器可以沿着函数体把结果算出来。
+ * 某个实参还不知道具体数值时，也可能有一条更早的调用已经用同一组实参算过了。
  */
 public final class ConstantCallEvaluation {
-    /** 把目标函数与按顺序排列的实参数值合成一次调用的标识，供递归模拟查找已算出的结果。 */
+    /** 递归过程中会反复遇到同一个函数。把实参按位置一起记下来，才能分清每次要算的是哪一组值。 */
     private record Invocation(IrFunction function, List<Integer> arguments) { }
-    /** 常量比较时同时保留类型与数值，避免把位宽不同的相同数字混作同一个实参。 */
+    /** 常量还要记住类型。同一个数在不同位宽下参与运算，得到的结果可能不同。 */
     private record Literal(IrType type, int bits) { }
 
-    /**
-     * 常量按类型和值配对，变量和函数保留原来的对象。这样既能匹配两次单独创建的相等常量，
-     * 又能区分不同的变量定义。
-     */
+    /** 两处写出的相同常量可能是两个对象，所以比较类型和数值。变量则看它们是否来自同一个定义。 */
     private static Object operandKey(IrValue operand) {
         return isNumber(operand) ? new Literal(operand.GetIrType(), number(operand)) : operand;
     }
@@ -29,18 +26,14 @@ public final class ConstantCallEvaluation {
     private final FunctionEffects effects;
     private int remaining = 250_000;
 
-    /**
-     * 先根据当前模块的读写和调用关系筛出纯函数。
-     * 模拟过程不会替代需要真实输入输出或改写外部状态的调用。
-     */
+    /** 先找出纯函数。把调用换成一个数以后，这次调用就不会真正执行，函数里的外部读写也会随之消失。 */
     public ConstantCallEvaluation(IrModule module) {
         effects = new FunctionEffects(module);
     }
 
     /**
-     * 先按函数计算支配关系。纯调用的实参全为常量时，模拟执行函数体并用求出的常量替换调用。
-     * 还得不到确定数值时，按调用目标与实参寻找已经执行过的相同调用。若旧调用支配当前位置，
-     * 就复用旧结果并移除本次调用。
+     * 先试着把这次调用算成常量。算不出来就找目标函数和实参都相同的旧调用，
+     * 再看从入口走到这里是否一定经过它。两种办法都不行就保留这次调用。
      */
     public void run(IrModule module) {
         for (IrFunction function : module.GetFunctions()) {
@@ -62,7 +55,7 @@ public final class ConstantCallEvaluation {
                     List<CallInstr> candidates = available.computeIfAbsent(key, ignored -> new ArrayList<>());
                     if (replacement == null) {
                         for (CallInstr previous : candidates) {
-                            // 旧调用所在块支配当前块时，所有到达这里的路径都已经执行过它，结果才可直接拿来用。
+                            // 同一块里的旧调用已经排在前面。跨块时，只有旧调用所在块支配当前块，才不会有路径绕过它。
                             if (flow.dominators.get(block).contains(previous.GetInBasicBlock())) {
                                 replacement = previous;
                                 break;
@@ -70,7 +63,6 @@ public final class ConstantCallEvaluation {
                         }
                     }
                     if (replacement != null) {
-                        OptimizationTrace.replace(call, replacement, "编译期模拟调用得到返回值");
                         call.ModifyAllUsersToNewValue(replacement);
                         detach(call);
                         iterator.remove();
@@ -81,14 +73,12 @@ public final class ConstantCallEvaluation {
     }
 
     /**
-     * 用函数和实参查缓存，已算过就直接取值。另用集合记录尚未返回的调用，
-     * 同一组参数再次进入时停止模拟。
-     * 指令预算、递归深度和缓存大小共同限制编译耗时。未求出确定结果时仍可保留运行时调用。
+     * 每次进入一层递归，先查这组实参有没有算完。算完的直接取结果，正在算的另记在集合里。
+     * 退出这一层时移除标记，即使中途放弃求值也不会影响下一次尝试。
      */
     private Integer evaluate(Invocation invocation, int depth) {
         if (memo.containsKey(invocation)) return memo.get(invocation);
-        // 已完成的调用直接复用结果。尚在求值的同一组参数再次出现时终止递归尝试，
-        // 避免在编译期间反复求解同一个未结束的调用。
+        // 同一组实参还没返回就再次出现，继续算下去可能没完没了。指令数、递归深度和缓存容量也各有上限。
         if (remaining <= 0 || depth >= 96 || memo.size() >= 8192 || !active.add(invocation)) return null;
         try {
             Integer result = interpret(invocation, depth);
@@ -100,9 +90,8 @@ public final class ConstantCallEvaluation {
     }
 
     /**
-     * 为一次模拟建立独立的值表，先把实参数值填入对应形参。从入口逐条解释，写入更新局部槽，
-     * 读取查询旧值，条件分支只走满足条件的路径。
-     * 遇到嵌套调用时用新的实参继续模拟，遇到返回则把当前路径产生的数值交回上一层。
+     * 每次调用单独建一张表，先填入形参的值，再从入口逐条执行。写内存时更新表，读内存时取出上次写入的值。
+     * 走到分支只执行条件选中的那条路，遇到另一次调用就用它的实参另算一层。
      */
     private Integer interpret(Invocation invocation, int depth) {
         Map<IrValue, Integer> values = new HashMap<>();
@@ -150,8 +139,7 @@ public final class ConstantCallEvaluation {
                     result = evaluateInstruction(instr, args);
                 }
                 if (result == null) return null;
-                // 每算完一条产生数值的指令都按结果位宽截取，再写入当前调用的值表。
-                // 后续计算因此读到符合原类型的位模式。
+                // 先按结果类型截掉多余的高位再记入表中。下一条指令读到的值就和实际执行时一样宽。
                 values.put(instr, number(constant(result, instr.GetIrType())));
             }
             if (next == null) return null;
@@ -160,14 +148,14 @@ public final class ConstantCallEvaluation {
         return null;
     }
 
-    /** 字面量直接取数，形参、局部槽和中间结果从当前调用的值表读取。查不到值时，上层停止这次常量求值。 */
+    /** 常量本身就带着数值。其他值要从本次调用的表里找，找不到就说明这一步还算不出来。 */
     private Integer value(IrValue value, Map<IrValue, Integer> values) {
         return isNumber(value) ? number(value) : values.get(value);
     }
 
     /**
-     * 根据运算种类模拟算术和比较。先依据操作数位宽还原有符号值，无符号除余和比较则用原位模式。
-     * 比较统一得到零或一，零除数让这次求值停止。
+     * 同一串二进制位可以表示不同的数。有符号运算先按原位宽还原正负，无符号运算保留原来的位。
+     * 比较得到零或一。除数为零时放弃这次求值，保留原调用。
      */
     private Integer evaluateInstruction(Instr instr, List<Integer> args) {
         if (instr instanceof ExtendInstr || instr instanceof TruncInstr) return args.get(0);

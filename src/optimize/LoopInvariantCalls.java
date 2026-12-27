@@ -7,17 +7,15 @@ import midend.llvm.value.*;
 import java.util.*;
 
 /**
- * 对循环内实参不变的纯函数，把结果保存到局部槽。第一次真正走到调用点才计算，
- * 后续到达时直接读缓存。
- * 如果循环执行零次，或者包含调用的分支一直没走到，就不会多执行一次函数。
+ * 循环里用相同实参调用纯函数，每次得到的结果都一样。第一次走到调用点时才算，之后直接读保存的结果。
+ * 即使循环一次也没执行，或者每轮都绕过了调用所在的分支，也不会平白多算一次。
  */
 public final class LoopInvariantCalls {
-    /** 候选调用和对应的缓存位置都跟随当前函数建立，进入另一个函数时重新分析。 */
     private LoopInvariantCalls() { }
 
     /**
-     * 通过回边找循环，选择只有一个外部入口的循环，找出尚未缓存的纯调用。
-     * 每改写一处就重建控制流和支配信息，最多进行十二轮。
+     * 沿回边找循环，挑出能在唯一的循环外入口清空标记的调用点。
+     * 改写一次就会增加分支和基本块，所以下一轮重新计算控制流和支配关系，最多做十二轮。
      */
     public static void run(IrFunction function, FunctionEffects effects) {
         Set<CallInstr> cached = new HashSet<>();
@@ -44,8 +42,8 @@ public final class LoopInvariantCalls {
     }
 
     /**
-     * 找出终点支配起点的回边。把循环头先放进集合，再从回边起点沿前驱往回找，遇到已收集的块就停止。
-     * 多个回边按循环头合并。
+     * 回边的终点支配起点，这个终点就是循环头。先标记循环头，再从回边起点沿前驱往回找。
+     * 这样回溯到循环头就会停下，多条回到同一循环头的边找到的块归到一起。
      */
     private static Map<IrBasicBlock, Set<IrBasicBlock>> loops(ControlFlow flow) {
         Map<IrBasicBlock, Set<IrBasicBlock>> loops = new LinkedHashMap<>();
@@ -66,8 +64,8 @@ public final class LoopInvariantCalls {
     }
 
     /**
-     * 逐个检查纯调用的实参。若参数由指令算出，它的定义块必须支配循环前置块，
-     * 这样每轮调用看到的参数值才一样。
+     * 逐个看纯函数的实参是在哪里算出来的。如果定义所在块支配循环前置块，进入循环前这个值就已经确定，
+     * 每一轮用的都是同一个值。只要有一个参数可能随迭代变化，就不能沿用上次的结果。
      */
     private static CallInstr findCall(Set<IrBasicBlock> loop, IrBasicBlock preheader, ControlFlow flow,
                                       FunctionEffects effects, Set<CallInstr> cached) {
@@ -87,9 +85,8 @@ public final class LoopInvariantCalls {
     }
 
     /**
-     * 将原调用点拆成检查、计算和继续执行三部分。先判断结果是否已经存在，
-     * 未命中就执行原调用并写回结果和标志，命中则跳过计算。
-     * 两条路径都在继续执行的块里读取缓存，再接上原来调用之后的指令。
+     * 在原调用处先检查有没有存过结果。存过就直接去读，没存过才进入新块执行调用。
+     * 两条路径最后都从同一处读出结果，再执行原来跟在调用后面的指令。
      */
     private static void cache(CallInstr call, IrFunction function, IrBasicBlock preheader) {
         IrBasicBlock original = call.GetInBasicBlock();
@@ -106,8 +103,7 @@ public final class LoopInvariantCalls {
             IrBasicBlock entry = function.GetBasicBlocks().get(0);
             entry.AddInstrBeforeTerminator(flag);
             entry.AddInstrBeforeTerminator(result);
-            // 存储空间在函数入口分配，有效标志却在每次从循环外进入时清零。
-            // 这样内层循环重新开始时不会沿用上次的结果。
+            // 函数入口只分配空间。每次从循环外进来才清零标记，这样下一轮还能复用，整个循环重新开始时又会重新计算。
             StoreInstr initialize = new StoreInstr(IrSupport.constant(0, IrBaseType.INT32), flag);
             preheader.AddInstrBeforeTerminator(initialize);
 
@@ -116,32 +112,23 @@ public final class LoopInvariantCalls {
             original.GetInstrList().subList(callIndex, original.GetInstrList().size()).clear();
             IrBuilder.SetCurrentBasicBlock(continuation);
             LoadInstr cachedValue = new LoadInstr(result);
-            if (utils.CompilerTrace.active()) OptimizationTrace.note(call, "循环前置块 " + preheader.GetIrName()
-                + " 清标志 " + flag.GetIrName() + "，首次到 " + compute.GetIrName() + " 计算，之后到 "
-                + continuation.GetIrName() + " 读取 " + result.GetIrName());
-            // 先把原使用者改成读取缓存，后面才插入写缓存的指令。写入的数据仍来自真实调用，
-            // 避免将尚未写入的缓存值当作数据来源。
+
+            // 先改掉原来读取调用结果的地方，再补上写缓存的指令。顺序反过来，连写入的数据也会变成从缓存里读出来的旧值。
             call.ModifyAllUsersToNewValue(cachedValue);
             for (Instr instr : suffix) continuation.AddInstr(instr);
 
-            // 原位置只负责检查标志。已经保存结果的路径直接转到继续执行块，
-            // 尚未计算的路径才进入包含原调用的计算块。
+            // 原调用所在的块现在只读标记，据此决定要不要执行这次调用。
             IrBuilder.SetCurrentBasicBlock(original);
             LoadInstr initialized = new LoadInstr(flag);
             CompareInstr ready = new CompareInstr("!=", initialized, IrSupport.constant(0, IrBaseType.INT32));
-            // 已算过就直接到汇合块。第一次则先调用，再写结果，最后把有效标志置一。
+            // 标记为一就跳过计算。第一次走到这里先执行调用，再存返回值，最后把标记置一。
             BranchInstr check = new BranchInstr(ready, continuation, compute);
             IrBuilder.SetCurrentBasicBlock(compute);
             compute.AddInstr(call);
             new StoreInstr(call, result);
             new StoreInstr(IrSupport.constant(1, IrBaseType.INT32), flag);
             new JumpInstr(continuation);
-            if (utils.CompilerTrace.active()) {
-                for (Instr item : List.of(flag, result, initialize, cachedValue, initialized, ready, check))
-                    utils.CompilerTrace.derive(item, "循环不变调用缓存", call);
-                for (Instr item : compute.GetInstrList()) if (item != call)
-                    utils.CompilerTrace.derive(item, "写入调用缓存", call);
-            }
+
             int index = function.GetBasicBlocks().indexOf(original) + 1;
             function.GetBasicBlocks().add(index, compute);
             function.GetBasicBlocks().add(index + 1, continuation);

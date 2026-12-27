@@ -12,7 +12,6 @@ import midend.symbol.Symbol;
 import midend.symbol.SymbolManger;
 import midend.symbol.SymbolType;
 import midend.symbol.ValueSymbol;
-import utils.DebugTrace;
 
 import java.util.ArrayList;
 
@@ -55,7 +54,6 @@ public class LVal extends ComputeExp {
         String name = ident.GetTokenString();
         this.boundSymbol = SymbolManger.GetSymbol(name);
         Symbol symbol = this.boundSymbol;
-        DebugTrace.Binding(this, symbol, SymbolManger.GetCurrentScopeId());
         if (symbol == null) {
             ErrorRecorder.AddError(new Error(ErrorType.NAME_UNDEFINED, ident.GetTokenLine()));
             return;

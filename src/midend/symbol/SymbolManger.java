@@ -45,8 +45,6 @@ public class SymbolManger {
     public static void GoBackToRootSymbolTable() {
         currentSymbolTable = rootSymbolTable;
     }
-
-    public static int GetCurrentScopeId() { return currentSymbolTable.getScopeId(); }
     
     public static boolean IsGlobal() {
         return currentSymbolTable == rootSymbolTable;

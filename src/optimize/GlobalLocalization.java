@@ -6,18 +6,10 @@ import midend.llvm.instr.*;
 import midend.llvm.value.*;
 import java.util.*;
 
-/**
- * 把只有主函数直接读写的全局标量转为主函数局部变量。后续可以做标量传播和寄存器分配，
- * 减少反复访问全局内存。
- */
+/** 如果一个全局标量只有主函数直接读写，就把它放进主函数的局部槽，后续可以像其他局部变量一样传播和分配寄存器。 */
 public final class GlobalLocalization {
-    /** 候选变量与使用位置都在扫描当前模块时收集，每一轮独立判断。 */
     private GlobalLocalization() { }
-    /**
-     * 筛出仅由主函数直接读写、且初值已知的全局标量。在主函数入口为它们建立局部槽并写入初值，
-     * 随后把原地址的全部使用者改接到局部槽。
-     * 全局定义仍保留在模块里，函数体的实际读写已改为局部操作，后续可以继续传播或分配寄存器。
-     */
+    /** 先从有数值初值的全局量里筛出实际使用的对象。所有读写都在主函数中，且地址没有传出去时，才把它改到局部位置。 */
     public static void run(IrModule module) {
         IrFunction main = module.GetMainFunction();
         Set<IrGlobalValue> candidates = new LinkedHashSet<>();
@@ -27,7 +19,7 @@ public final class GlobalLocalization {
         Set<IrGlobalValue> used = new HashSet<>();
         for (IrFunction function : module.GetFunctions()) for (IrBasicBlock block : function.GetBasicBlocks()) {
             for (Instr instr : block.GetInstrList()) {
-                // 若程序内部还会调用主函数，每次进入都重置局部初值就会改变原全局变量的生命周期。
+                // 如果程序还能再次调用主函数，局部初始化就会重复执行，原本应当保留下来的全局值会被重置。
                 if (instr instanceof CallInstr call && call.GetTargetFunction() == main) return;
                 List<IrValue> args = instr.GetUseValueList();
                 for (int i = 0; i < args.size(); i++) if (args.get(i) instanceof IrGlobalValue global) {
@@ -48,9 +40,8 @@ public final class GlobalLocalization {
             for (IrGlobalValue global : candidates) {
                 AllocateInstr slot = new AllocateInstr(global.GetInitializer().GetIrType());
                 StoreInstr initial = new StoreInstr(global.GetInitializer(), slot);
-                utils.CompilerTrace.derive(slot, "全局变量局部化", global);
-                utils.CompilerTrace.derive(initial, "全局初值写入局部槽", global);
-                // 先替换旧地址的所有使用者，再把分配和初始化插入主函数开头，保证首次读取前已有初值。
+
+                // 把原来的读写全部改到新槽上。分配和写入初值的指令统一插到主函数开头，保证任何读取之前都已初始化。
                 global.ModifyAllUsersToNewValue(slot);
             }
             IrBasicBlock entry = main.GetBasicBlocks().get(0);

@@ -5,7 +5,6 @@ import error.ErrorRecorder;
 import error.ErrorType;
 import frontend.ast.SyntaxType;
 import frontend.ast.exp.recursion.AddExp;
-import utils.DebugTrace;
 
 public class ConstExp extends ComputeExp {
     // ConstExp -> AddExp
@@ -40,7 +39,6 @@ public class ConstExp extends ComputeExp {
      */
     public int ComputeArrayLength(int declarationLine) {
         String type = GetExpType();
-        DebugTrace.Semantic(this, "数组长度类型：期望 INT，实际 " + type);
         if ("ERROR".equals(type)) {
             return 0;
         }

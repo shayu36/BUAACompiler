@@ -15,7 +15,6 @@ import frontend.lexer.TokenType;
 import midend.symbol.Symbol;
 import midend.symbol.SymbolManger;
 import midend.symbol.SymbolType;
-import utils.DebugTrace;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -57,7 +56,7 @@ public class Stmt extends Node {
             case SEMICN -> this.ParseExpStmt();
             default -> {
                 boolean isAssignment = Speculate(() -> {
-                    new Exp().ParseWithTrace();
+                    new Exp().Parse();
                     return GetCurrentTokenType() == TokenType.ASSIGN;
                 });
                 if (isAssignment) {
@@ -213,10 +212,6 @@ public class Stmt extends Node {
     
     @Override
     public void Visit() {
-        DebugTrace.Run("SEM", this, "语句 " + stmtType, this::VisitBody);
-    }
-    
-    private void VisitBody() {
         if (stmtType == StmtType.AssignStmt) {
             LVal lval = (LVal) components.get(0);
             Exp exp = (Exp) components.get(2);
@@ -229,8 +224,6 @@ public class Stmt extends Node {
             }
             String leftType = lval.GetExpType();
             SymbolType symbolType = symbol.GetSymbolType();
-            DebugTrace.Semantic(this, "赋值检查，声明类型=" + symbolType + "，右侧类型=" + rightType +
-                "，左值可修改=" + !symbolType.IsConst());
             int line = lval.GetIdent().GetTokenLine();
             if (symbolType.IsConst()) {
                 ErrorRecorder.AddError(new Error(
@@ -360,7 +353,6 @@ public class Stmt extends Node {
                 else {
                     String expectedType = functionType.equals("int") ? "INT" : "CHAR";
                     String actualType = returnExp.GetExpType();
-                    DebugTrace.Semantic(this, "返回类型：期望 " + expectedType + "，实际 " + actualType);
                     if (!expectedType.equals(actualType) && !"ERROR".equals(actualType)) {
                         ErrorRecorder.AddError(new Error(
                             ErrorType.FUNC_PARAM_TYPE_NOT_MATCH,
@@ -397,10 +389,6 @@ public class Stmt extends Node {
                 if (component instanceof Exp exp) {
                     exp.Visit();
                     String expType = exp.GetExpType();
-                    if (realParameterCount < typeList.size()) {
-                        DebugTrace.Semantic(exp, "printf 参数 " + (realParameterCount + 1) +
-                            "：期望 " + typeList.get(realParameterCount) + "，实际 " + expType);
-                    }
                     if (realParameterCount < typeList.size() &&
                         !"ERROR".equals(expType) &&
                         !expType.equals(typeList.get(realParameterCount))) {
@@ -429,7 +417,6 @@ public class Stmt extends Node {
     
     private void CheckConditionType(Cond cond, int line) {
         String conditionType = cond.GetExpType();
-        DebugTrace.Semantic(cond, "条件类型：期望 INT，实际 " + conditionType);
         if (!"INT".equals(conditionType) && !"ERROR".equals(conditionType)) {
             ErrorRecorder.AddError(new Error(
                 ErrorType.FUNC_PARAM_TYPE_NOT_MATCH,

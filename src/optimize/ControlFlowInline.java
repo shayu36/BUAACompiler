@@ -8,15 +8,14 @@ import midend.llvm.value.*;
 import java.util.*;
 
 /**
- * 把带条件分支的短函数展开到调用处。每个原基本块都有副本，所有返回路径汇合到同一个新块，
- * 再继续执行调用之后的代码。
+ * 带分支的函数可能从好几个地方返回。把函数体搬到调用处时，给每个基本块建一份副本，
+ * 让各个返回点都跳到同一个汇合块，从那里接着执行调用之后的代码。
  */
 public final class ControlFlowInline {
-    /** 每次内联都为当前调用点单独构造新基本块和新指令，其他调用点的跳转目标不受影响。 */
     private ControlFlowInline() { }
     /**
-     * 先收集一个函数里的原调用点，再逐个计算内联代价。每个调用者用 240 条指令的预算控制复制量，
-     * 避免边插块边重复处理新内容。
+     * 先记下原有的调用点，再逐个展开。这样复制进来的基本块不会干扰本轮遍历。
+     * 同一个调用者最多用二百四十条指令的预算，展开一次就扣掉相应的指令数。
      */
     public static void run(IrModule module) {
         for (IrFunction caller : module.GetFunctions()) {
@@ -34,8 +33,8 @@ public final class ControlFlowInline {
         }
     }
     /**
-     * 用支配关系判断是否存在回边，再统计整段指令数。这里选择两到八个基本块、
-     * 至多六十条指令的无循环叶函数，并排除局部数组分配。
+     * 如果跳转目标支配当前块，这条边就能回到已经经过的块，说明函数里有循环。
+     * 这里只展开没有循环、其他调用和局部数组的短函数，要求有二到八个块，指令总数不超过六十条。
      */
     private static int size(IrFunction function) {
         if (function.GetBasicBlocks().size() < 2 || function.GetBasicBlocks().size() > 8) return -1;
@@ -51,9 +50,8 @@ public final class ControlFlowInline {
         return size;
     }
     /**
-     * 在调用点拆开原块，前半段改为跳到被调函数的入口副本，后半段放进汇合块。
-     * 各条返回路径先把自己的结果写入同一个局部槽，再跳到汇合块。汇合后读一次这个槽，
-     * 就得到原来调用的返回值。
+     * 沿调用指令把原块分成两段。前段跳进复制出来的函数体，后段移到汇合块。
+     * 不同路径算出的返回值都写到同一个位置，汇合后读到的就是实际走过的那条路径留下的值。
      */
     private static void inline(CallInstr call, IrFunction caller) {
         IrFunction savedFunction = IrBuilder.GetCurFunctionIr();
@@ -62,7 +60,7 @@ public final class ControlFlowInline {
         IrFunction callee = call.GetTargetFunction();
         Map<IrValue,IrValue> values = new HashMap<>();
         List<IrBasicBlock> clones = new ArrayList<>();
-        // 先给所有块分配新身份。这样即使条件分支指向尚未复制指令的块，也能找到正确的目标。
+        // 分支可能跳到后面才会复制的块。先把所有新块建好，复制跳转指令时就有了对应的目标。
         for (IrBasicBlock block : callee.GetBasicBlocks()) {
             IrBasicBlock copy = new IrBasicBlock(IrBuilder.GetBasicBlockName(), caller);
             clones.add(copy);
@@ -74,12 +72,11 @@ public final class ControlFlowInline {
         IrBuilder.SetCurrentFunction(caller);
         IrBuilder.SetCurrentBasicBlock(temporary);
         try {
-            // 有返回值时在调用者入口建立统一的结果槽。各条返回路径只负责写入本路径的值，
-            // 汇合处通过同一地址读取实际到达的结果。
+            // 调用有返回值时，在调用者的入口分配一处空间。各个返回点共用它，汇合后只需读取一次。
             AllocateInstr result = call.DefValue() ? new AllocateInstr(call.GetIrType()) : null;
             if (result != null) {
                 IrBasicBlock entry = caller.GetBasicBlocks().get(0);
-                utils.CompilerTrace.derive(result, "内联返回槽", call);
+
                 result.SetInBasicBlock(entry);
                 entry.GetInstrList().add(0, result);
             }
@@ -88,26 +85,26 @@ public final class ControlFlowInline {
                 IrBuilder.SetCurrentBasicBlock((IrBasicBlock) values.get(block));
                 for (Instr instr : block.GetInstrList()) {
                     Instr copy;
-                    // 原来的返回只应结束这一小段内联代码。改写成跳往汇合块，避免把整个调用者提前返回。
+                    // 这里要结束的是刚复制进来的那段代码。保留返回指令会连调用者一起退出，所以改成跳到汇合块。
                     if (instr instanceof ReturnInstr ret) {
                         if (result != null) {
                             StoreInstr store = new StoreInstr(ret.GetReturnValue(), result);
-                            utils.CompilerTrace.derive(store, "内联写返回值", ret, call);
+
                             patch.add(store);
                         }
                         JumpInstr jump = new JumpInstr(continuation);
-                        utils.CompilerTrace.derive(jump, "内联返回汇合", ret, call);
+
                         continue;
                     } else if (instr instanceof BranchInstr branch) {
                         copy = new BranchInstr(branch.GetCond(), branch.GetTrueBlock(), branch.GetFalseBlock());
                     } else if (instr instanceof JumpInstr jump) copy = new JumpInstr(jump.GetTargetBlock());
                     else copy = SmallFunctionInline.copy(instr, Map.of());
-                    utils.CompilerTrace.derive(copy, "多块内联", instr, call);
+
                     values.put(instr, copy);
                     patch.add(copy);
                 }
             }
-            // 所有定义都已经复制好，再统一修补跳转目标和数据引用，同时从旧值删除使用者，给新值补上使用者。
+            // 等所有新定义都齐了，再把指令引用的值和跳转目标换成对应副本。新旧值各自的使用记录也要一起更新。
             for (Instr instr : patch) {
                 List<IrValue> operands = instr.GetUseValueList();
                 for (int i = 0; i < operands.size(); i++) {
@@ -120,23 +117,22 @@ public final class ControlFlowInline {
                 }
             }
             int index = origin.GetInstrList().indexOf(call);
-            // 暂存原调用之后的指令，等汇合块读出返回值后再接回去。原调用位置换成通往副本入口的跳转。
+            // 先取出原调用后面的指令。汇合块要先读出返回值，后续指令才能用这个值继续计算。
             List<Instr> suffix = new ArrayList<>(origin.GetInstrList().subList(index + 1, origin.GetInstrList().size()));
             origin.GetInstrList().subList(index, origin.GetInstrList().size()).clear();
             IrBuilder.SetCurrentBasicBlock(continuation);
-            OptimizationTrace.inline(call);
+
             if (result != null) {
                 LoadInstr returned = new LoadInstr(result);
-                utils.CompilerTrace.derive(returned, "读取内联返回槽", call);
-                OptimizationTrace.replace(call, returned, "内联返回值");
+
                 call.ModifyAllUsersToNewValue(returned);
             }
             for (Instr instr : suffix) continuation.AddInstr(instr);
             IrSupport.detach(call);
             IrBuilder.SetCurrentBasicBlock(origin);
-            // 原调用位置直接跳到入口副本。所有副本结束后汇入同一个继续执行块，原调用后面的指令只保留一份。
+            // 原来发起调用的位置改成跳进副本的入口。无论副本里有几个返回点，后续代码都只保留一份。
             JumpInstr enter = new JumpInstr(clones.get(0));
-            utils.CompilerTrace.derive(enter, "内联入口", call);
+
             clones.add(continuation);
             caller.GetBasicBlocks().addAll(caller.GetBasicBlocks().indexOf(origin) + 1, clones);
         } finally {

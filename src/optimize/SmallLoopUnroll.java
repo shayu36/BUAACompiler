@@ -7,22 +7,18 @@ import java.util.*;
 import static optimize.IrSupport.*;
 
 /**
- * 在编译时根据初值、比较关系和固定步长确定迭代次数，再将循环体复制为顺序执行的指令。
- * 每份副本都代入对应轮次的计数值。
- * 原有判断和回边被一次到出口的直接跳转替代。各轮下标和算术操作数变成常量后，
- * 还可以继续化简地址与运算。
+ * 如果编译时就能确定循环执行几轮，就把循环体按轮次排开。每一份都代入这一轮的计数值。
+ * 执行完一份直接接着执行下一份，最后跳到出口，中间不必反复判断条件。
  */
 final class SmallLoopUnroll {
     private static final int MAX_TRIPS = 8;
     private static final int MAX_COPIES = 96;
 
-    /** 每次分析独立计算轮数和复制量，展开后由调度器重新分析新的控制流。 */
     private SmallLoopUnroll() { }
 
     /**
-     * 找出读取计数器、比较、条件跳转组成的循环头，再从进入循环前的最后一次写入找初值，
-     * 从循环体找步长。
-     * 模拟得到确切轮数后才复制。每次改写一个循环，原循环体被删除，下一次分析需要重建前驱和后继关系。
+     * 先认出循环头里连续的读取、比较和条件跳转，再到循环外找计数初值，到循环体里找步长。
+     * 用这两个数模拟条件判断，能确定轮数才展开。改完一个循环就结束本轮，下一轮再看新的控制流。
      */
     static boolean run(IrFunction function) {
         if (function.GetBasicBlocks().stream().mapToInt(b -> b.GetInstrList().size()).sum() > 500) return false;
@@ -36,7 +32,7 @@ final class SmallLoopUnroll {
                 flow.predecessors.get(header).size() != 2) continue;
             IrValue index = load.GetUseValueList().get(0);
             if (!slots.contains(index)) continue;
-            // 回到循环头的一侧才是循环体。记录条件为真还是为假时继续，后面模拟判断时沿用同一个方向。
+            // 条件成立也可能是退出循环。先看哪一侧会跳回来，后面模拟时就知道比较结果为真究竟是继续还是退出。
             boolean onTrue = jumpsTo(branch.GetTrueBlock(), header);
             IrBasicBlock body = onTrue ? branch.GetTrueBlock() : branch.GetFalseBlock();
             IrBasicBlock exit = onTrue ? branch.GetFalseBlock() : branch.GetTrueBlock();
@@ -46,36 +42,36 @@ final class SmallLoopUnroll {
             if (!jumpsTo(pre, header)) continue;
             IrValue start = null;
             for (Instr instr : pre.GetInstrList()) {
+                // 同一个计数器可能被赋值多次。从前往后不断更新，最后留下的才是第一次判断时读到的值。
                 if (instr instanceof StoreInstr && instr.GetUseValueList().get(1) == index)
                     start = instr.GetUseValueList().get(0);
             }
             if (!isNumber(start)) continue;
             List<Instr> instructions = body.GetInstrList();
-            // 复制时去掉末尾跳回条件块的指令。否则第一份副本执行完就跳走，后面的副本不会被执行。
+            // 最后一条是回到循环头的跳转。如果也复制进去，第一份执行完就会跳走，后面的副本都执行不到。
             List<Instr> work = instructions.subList(0, instructions.size() - 1);
             if (work.size() > 24 || escapes(header, body) || escapes(body, body)) continue;
             int step = stride(work, index, load, body);
             if (step == 0) continue;
             int count = trips(cmp, load, onTrue, number(start), step);
-            // 最多展开八轮，所有副本合计最多九十六条指令，避免为了省几次跳转而生成过长的直线代码。
+            // 轮数和复制量要一起看。最多展开八轮，所有副本加起来不超过九十六条指令。
             if (count < 0 || count * work.size() > MAX_COPIES) continue;
-            if (utils.CompilerTrace.active()) OptimizationTrace.note(load, "初值 " + number(start)
-                + "，步长 " + step + "，展开 " + count + " 次，退出块 " + exit.GetIrName());
+
             expand(function, header, body, exit, work, count, load, number(start), step, onTrue);
             return true;
         }
         return false;
     }
 
-    /** 检查块末尾是否直接跳到指定块，用于寻找进入循环和回到循环头的两条边。 */
+    /** 看块末尾是否无条件跳到目标块。进入循环的前置块和执行完一轮的循环体都要跳到循环头。 */
     private static boolean jumpsTo(IrBasicBlock from, IrBasicBlock to) {
         List<Instr> list = from.GetInstrList();
         return !list.isEmpty() && list.get(list.size() - 1) instanceof JumpInstr jump && jump.GetTargetBlock() == to;
     }
 
     /**
-     * 沿每个定义的使用者检查是否还有循环外的引用。展开会删除旧定义，若外部还要直接用它，
-     * 就不能只复制循环内部。
+     * 展开会删掉循环头和循环体里的旧定义。逐个检查谁还在用这些结果，
+     * 一旦外面的指令也直接依赖它们，只改循环内部就会留下找不到来源的值。
      */
     private static boolean escapes(IrBasicBlock block, IrBasicBlock body) {
         for (Instr def : block.GetInstrList()) {
@@ -88,9 +84,8 @@ final class SmallLoopUnroll {
     }
 
     /**
-     * 找出唯一一次写回计数器的指令，追溯其右侧表达式。读取本轮计数器再加常量得到正向步长，
-     * 减常量则将常量取负。
-     * 若读取来自循环之前，更新用的是固定旧值，就不能当成每一轮都在原值上递增。
+     * 找到唯一一次写回计数器的操作，沿写入的值往前看。只有读出本轮计数再加减常数，才有固定步长。
+     * 如果读的是进循环前的值，每轮都会从同一个旧值开始，不能把它当作逐轮递增。
      */
     private static int stride(List<Instr> work, IrValue index, LoadInstr test, IrBasicBlock body) {
         AluInstr update = null;
@@ -116,9 +111,8 @@ final class SmallLoopUnroll {
     }
 
     /**
-     * 只模拟比较和计数器更新，不执行实际循环体。每次先按原来左右操作数的位置求出真假，
-     * 再看是否走向出口。
-     * 第一次就退出时得到零轮。超过八轮还未退出或计数器超出三十二位范围时放弃展开。
+     * 只模拟每轮的比较和计数更新。计数器放在比较符的哪一侧、比较结果为真时走哪一侧，都照原代码处理。
+     * 第一次就退出说明执行零轮。超过八轮还没退出，或者计数越界，就保留循环。
      */
     private static int trips(CompareInstr cmp, LoadInstr load, boolean onTrue, int start, int step) {
         List<IrValue> args = cmp.GetUseValueList();
@@ -146,9 +140,8 @@ final class SmallLoopUnroll {
     }
 
     /**
-     * 清掉循环头原来的判断。每轮新建一张替换表，把计数器读数换成初值加轮号乘步长，
-     * 再按顺序复制本轮指令。
-     * 最后一份副本之后直接跳向出口，解除旧循环体的引用并删去旧块。零轮时只生成出口跳转。
+     * 去掉循环头原来的判断，把各轮的指令依次写进这个块，再补一条到出口的跳转。
+     * 原来的循环体和回边都用不上了。若执行零轮，块里就只剩下跳转。
      */
     private static void expand(IrFunction function, IrBasicBlock header, IrBasicBlock body, IrBasicBlock exit,
                                List<Instr> work, int count, LoadInstr load, int start, int step, boolean onTrue) {
@@ -161,22 +154,19 @@ final class SmallLoopUnroll {
             header.GetInstrList().forEach(IrSupport::detach);
             header.GetInstrList().clear();
             for (int i = 0; i < count; i++) {
-                // 每一轮都使用独立的结果映射，防止本轮引用上一份副本的临时值。
-                // 通过内存传递的读写仍按原先顺序执行。
+                // 每轮都重新建表。这样本轮引用的中间结果来自本轮的副本，原来通过内存传递的值仍按顺序读写。
                 Map<IrValue, IrValue> values = new HashMap<>();
-                // 把循环头读取的计数值和本轮进入循环体时的比较结果换成常量。
-                // 其他指令的结果随复制逐个加入本轮的替换表。
+                // 初值加上轮号乘步长，就是本轮读到的计数。既然已经进入循环体，比较结果也能按分支方向直接确定。
                 values.put(load, constant(start + i * step, load.GetIrType()));
                 values.put(cmp, constant(onTrue ? 1 : 0, cmp.GetIrType()));
                 for (Instr instr : work) {
                     Instr copy = SmallFunctionInline.copy(instr, values);
-                    if (utils.CompilerTrace.active())
-                        utils.CompilerTrace.derive(copy, "展开第 " + (i + 1) + " 轮，计数值 " + (start + i * step), instr, load);
+
                     values.put(instr, copy);
                 }
             }
             JumpInstr done = new JumpInstr(exit);
-            utils.CompilerTrace.derive(done, "展开后跳至出口", load);
+
             body.GetInstrList().forEach(IrSupport::detach);
             function.GetBasicBlocks().remove(body);
         } finally {

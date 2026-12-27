@@ -8,7 +8,6 @@ import midend.llvm.value.IrBasicBlock;
 import midend.llvm.value.IrFunction;
 import midend.llvm.value.IrGlobalValue;
 import midend.llvm.value.IrLoop;
-import utils.DebugTrace;
 
 import java.util.HashMap;
 import java.util.Stack;
@@ -48,7 +47,6 @@ public class IrBuilder {
         currentModule.AddIrFunction(irFunction);
         // 设置为当前处理的Function
         currentFunction = irFunction;
-        DebugTrace.Origin(irFunction);
         // 为Function添加一个基础basic block
         IrBasicBlock irBasicBlock = GetNewBasicBlockIr();
         // 设置当前的basic block
@@ -75,14 +73,12 @@ public class IrBuilder {
     public static IrGlobalValue GetNewIrGlobalValue(IrType valueType, IrConstant initValue) {
         IrGlobalValue globalValue = new IrGlobalValue(valueType, GetGlobalVarName(), initValue);
         currentModule.AddIrGlobalValue(globalValue);
-        DebugTrace.Origin(globalValue);
 
         return globalValue;
     }
 
     public static IrConstantString GetNewIrConstantString(String string) {
         IrConstantString value = currentModule.GetNewIrConstantString(string);
-        DebugTrace.Origin(value);
         return value;
     }
 
@@ -111,14 +107,12 @@ public class IrBuilder {
     public static void AddInstr(Instr instr) {
         currentBasicBlock.AddInstr(instr);
         instr.SetInBasicBlock(currentBasicBlock);
-        DebugTrace.Instruction(instr);
     }
 
     // 加到函数入口块（alloca 提升用）：入口块末尾可能已有 br，插到它前面
     public static void AddInstrToEntryBlock(Instr instr) {
         IrBasicBlock entryBlock = currentFunction.GetBasicBlocks().get(0);
         entryBlock.AddInstrBeforeTerminator(instr);
-        DebugTrace.Instruction(instr);
     }
 
     public static IrFunction GetCurFunctionIr() {

@@ -5,104 +5,88 @@ import midend.llvm.instr.*;
 import midend.llvm.value.*;
 import java.util.*;
 import static optimize.IrSupport.*;
-import static optimize.OptimizationTrace.Pass.*;
 
 /**
- * 按控制流、数据依赖和调用关系分层改写中间代码。模块级变换改变函数边界和全局数据的使用方式，
- * 函数级变换简化基本块、运算和内存访问。
- * 每次替换结果都让后续使用者改读新值。由此产生的常量、不可达路径和无用指令在后续轮次继续清理。
+ * 有些化简要看整个程序还有谁调用谁，有些只要看当前函数里一个值从哪来、在哪里用。
+ * 这两类工作交替进行。内联让调用处看到了函数体里的计算，算出常量以后，原来必须保留的分支又可能整段消失。
  */
 public final class OptimizeManager {
-    /**
-     * 调度器没有实例状态。空的私有构造器将调度过程与具体模块的数据分开，
-     * 分析结果只在对应的变换阶段建立。
-     */
     private OptimizeManager() { }
 
     /**
-     * 从主函数出发移除不可达函数，再处理尾递归和全局标量缓存。随后交替执行函数内化简、循环化简、
-     * 全局传播、内联与纯调用求值。
-     * 等调用关系稳定到当前阶段后，重建副作用信息，处理循环不变计算。循环变换不再生效或用完轮数后，
-     * 按剩余调用关系清理函数定义。
+     * 先从主函数找出可能执行的函数，再处理尾递归和反复读写的全局标量。接着交替做函数内化简、内联和常量求值。
+     * 等调用关系更新，再看循环里哪些计算只需做一次，哪些循环能直接求出结果或完全展开。最后清掉已经没人调用的函数。
      */
     public static void optimize(IrModule module) {
-        OptimizationTrace.begin();
-        OptimizationTrace.module(UNUSED, module, () -> removeUnusedFunctions(module));
+        removeUnusedFunctions(module);
         for (IrFunction function : module.GetFunctions())
-            OptimizationTrace.function(TAIL, function, 0, () -> TailRecursion.run(function));
-        OptimizationTrace.module(CACHE, module, () -> ScalarGlobalCache.run(module));
-        // 三轮交替处理函数和全局数据。一个函数内联进主函数后，
-        // 原先跨函数使用的全局量可能就只剩主函数在用。
+            TailRecursion.run(function);
+        ScalarGlobalCache.run(module);
+        // 这里连做三轮，因为这一轮的改动可能让前面跳过的地方也满足条件。
+        // 比如函数体搬进主函数后，原来由多个函数共用的全局变量就可能只剩主函数还在读写。
         for (int iteration = 0; iteration < 3; iteration++) {
-            OptimizationTrace.phase("模块优化第 " + (iteration + 1) + " 轮");
-            OptimizationTrace.module(LOCAL, module, () -> GlobalLocalization.run(module));
+            GlobalLocalization.run(module);
             simplifyFunctions(module);
             for (IrFunction function : module.GetFunctions())
-                OptimizationTrace.function(AFFINE, function, 0, () -> AffineLoops.run(function));
+                AffineLoops.run(function);
             simplifyFunctions(module);
-            OptimizationTrace.module(GLOBAL, module, () -> GlobalConstants.run(module));
-            OptimizationTrace.module(INLINE, module, () -> SmallFunctionInline.run(module));
-            OptimizationTrace.module(MULTI, module, () -> ControlFlowInline.run(module));
-            OptimizationTrace.module(EVAL, module, () -> new ConstantCallEvaluation(module).run(module));
-            OptimizationTrace.module(UNUSED, module, () -> removeUnusedFunctions(module));
+            GlobalConstants.run(module);
+            SmallFunctionInline.run(module);
+            ControlFlowInline.run(module);
+            new ConstantCallEvaluation(module).run(module);
+            removeUnusedFunctions(module);
         }
         simplifyFunctions(module);
-        OptimizationTrace.phase("循环不变式与纯调用");
-        // 在调用关系变化之后重新判断函数副作用，用来决定哪些读取可以移出循环、哪些调用结果可以复用。
+
+        // 内联和求值已经改变了调用关系。重新检查哪些函数会改动外部数据，才能判断一次读取或调用的结果能不能留到下一轮用。
         FunctionEffects effects = new FunctionEffects(module);
         for (IrFunction function : module.GetFunctions()) {
-            OptimizationTrace.function(HOIST, function, 0, () -> hoistInvariants(function, effects));
-            OptimizationTrace.function(LOOP_CALL, function, 0, () -> LoopInvariantCalls.run(function, effects));
+            hoistInvariants(function, effects);
+            LoopInvariantCalls.run(function, effects);
         }
         simplifyFunctions(module);
         for (int round = 0; round < 8; round++) {
-            OptimizationTrace.phase("循环化简与展开第 " + (round + 1) + " 轮");
             boolean changed = false;
             for (IrFunction function : module.GetFunctions()) {
-                // 先试把整段循环换成公式。当前函数没有命中时再试完全展开。每次改完都要重新分析新的基本块。
-                changed |= OptimizationTrace.attempt(AFFINE, null, function, 0, () -> AffineLoops.run(function))
-                    || OptimizationTrace.attempt(UNROLL, null, function, 0, () -> SmallLoopUnroll.run(function));
+                // 先试着直接算出循环结束时的值。当前函数里没有这样的循环，才尝试把短循环逐轮展开。每轮每个函数至多改一处。
+                changed |= AffineLoops.run(function)
+                    || SmallLoopUnroll.run(function);
             }
             if (!changed) break;
             simplifyFunctions(module);
-            // 展开后各轮下标可能变成常量。只读数组的元素因此可以直接取初值，再继续折叠使用这些值的运算。
-            if (OptimizationTrace.attempt(GLOBAL, module, null, 0, () -> GlobalConstants.run(module)))
+            // 展开以后，各轮访问数组时用的下标可能都确定了。只读数组就能直接取对应的初值，接着把用到它的运算也算出来。
+            if (GlobalConstants.run(module))
                 simplifyFunctions(module);
         }
-        OptimizationTrace.phase("最终可达性清理");
-        OptimizationTrace.module(UNUSED, module, () -> removeUnusedFunctions(module));
-        OptimizationTrace.finish();
+
+        removeUnusedFunctions(module);
     }
 
     /**
-     * 在每个函数内先简化控制流并传播已知的局部值，再基于新的控制流图折叠运算、复用表达式、
-     * 转发内存值和复用商，最后删除无用指令。
-     * 某轮求出的常量可能使下一轮的分支只剩一条路径。每轮比较前后函数文本，
-     * 内容不再变化或达到八轮就结束。
+     * 先删去走不到的路径，沿剩下的路径推断变量的值。再化简运算、复用算过的结果和读过的值，最后删掉没有用途的指令。
+     * 本轮算出的常量可能让下一轮的分支只剩一种走法。每轮比较函数的中间代码，内容不再变化就停，最多做八轮。
      */
     private static void simplifyFunctions(IrModule module) {
-        OptimizationTrace.simplify();
         FunctionEffects effects = new FunctionEffects(module);
         for (IrFunction function : module.GetFunctions()) {
             for (int round = 0; round < 8; round++) {
                 String before = function.toString();
-                OptimizationTrace.function(CFG, function, round + 1, () -> simplifyControlFlow(function));
-                OptimizationTrace.function(PROP, function, round + 1, () -> propagateMemory(function));
-                // 前面可能已经删块或合并块。用当前代码重建控制流图，后续才知道哪个旧计算一定先于当前计算执行。
+                simplifyControlFlow(function);
+                propagateMemory(function);
+                // 前面可能已经删掉或合并了基本块。按现在的跳转关系重新建图，才能判断先前的计算是不是每条来路都执行过。
                 ControlFlow flow = new ControlFlow(function);
-                OptimizationTrace.function(FOLD, function, round + 1, () -> foldAndNumber(flow));
-                OptimizationTrace.function(MEMORY, function, round + 1, () -> MemoryForwarding.run(function, flow, effects));
-                OptimizationTrace.function(DIV, function, round + 1, () -> DivisionRemainders.run(function));
-                OptimizationTrace.function(DEAD, function, round + 1, () -> removeDead(function));
+                foldAndNumber(flow);
+                MemoryForwarding.run(function, flow, effects);
+                DivisionRemainders.run(function);
+                removeDead(function);
                 if (before.equals(function.toString())) break;
             }
         }
     }
 
     /**
-     * 从主函数沿调用指令逐层收集被调函数，已访问集合使递归边只处理一次。
-     * 删去模块里所有无法从入口到达的函数定义。
-     * 内联或编译期求值会减少调用边，因此后续重新扫描时还能发现新失去入口的函数。
+     * 从主函数开始，遇到调用就把目标函数放进队列。每个函数只展开一次，递归调用也不会让遍历兜圈。
+     * 最后删掉从主函数找不到的定义。内联或直接算出调用结果后，原来能到达的函数也可能失去最后一个调用点。
      */
     private static void removeUnusedFunctions(IrModule module) {
         Set<IrFunction> reachable = new HashSet<>();
@@ -121,8 +105,8 @@ public final class OptimizeManager {
     }
 
     /**
-     * 清理三类多余控制流。先删掉终结指令之后的内容，再把结果确定的分支改成直跳，
-     * 最后从入口检查可达性并拼接连续基本块。
+     * 先清掉同一块里跳转或返回之后的指令，把去向已经确定的条件跳转换成直接跳转。
+     * 再从入口找出还能执行的块，删掉走不到的，最后把必定连续执行的块接在一起。
      */
     private static void simplifyControlFlow(IrFunction function) {
         for (IrBasicBlock block : function.GetBasicBlocks()) {
@@ -130,16 +114,17 @@ public final class OptimizeManager {
             boolean terminated = false;
             for (ListIterator<Instr> it = instructions.listIterator(); it.hasNext();) {
                 Instr instr = it.next();
+                // 遇到过跳转或返回，控制流就已经离开了这个块。后面的指令执行不到，删除时也要解除它们对操作数的引用。
                 if (terminated) { detach(instr); it.remove(); continue; }
-                // 条件已经是常量时只保留会走的路径。两个目标相同的分支连条件值也不需要。
+                // 条件是常量时，按真假选出唯一的去处。两条路本来就去同一个块时，连条件的值都不用知道。
                 if (instr instanceof BranchInstr branch &&
                     (isNumber(branch.GetCond()) || branch.GetTrueBlock() == branch.GetFalseBlock())) {
                     IrBasicBlock target = branch.GetTrueBlock();
                     if (isNumber(branch.GetCond()) && number(branch.GetCond()) == 0) target = branch.GetFalseBlock();
+
                     detach(instr);
-                    OptimizationTrace.note(branch, "分支改为直跳 " + target.GetIrName());
                     instr = new JumpInstr(target, block);
-                    utils.CompilerTrace.derive(instr, "分支折叠", branch);
+
                     it.set(instr);
                 }
                 terminated = instr instanceof JumpInstr || instr instanceof BranchInstr || instr instanceof ReturnInstr;
@@ -148,7 +133,7 @@ public final class OptimizeManager {
         ControlFlow flow = new ControlFlow(function);
         Set<IrBasicBlock> reachable = new HashSet<>();
         Deque<IrBasicBlock> queue = new ArrayDeque<>();
-        // 从入口沿剩下的边重新遍历。只靠刚被删除的边才能到达的整块代码都会被清掉。
+        // 刚删掉一条边，并不代表它指向的块一定没用。重新从入口走一遍，连别的路径也到不了的块才能删。
         queue.add(flow.blocks.get(0));
         while (!queue.isEmpty()) {
             IrBasicBlock block = queue.remove();
@@ -160,18 +145,18 @@ public final class OptimizeManager {
                 function.GetBasicBlocks().remove(block);
             }
         }
-        // 每合并一对块就重新建立前驱和后继关系。原来有多个入口的块在删边后可能成为新的合并对象。
+        // 每接起两个块，周围的前驱和后继关系都会变化。重新建图再找下一对，避免拿已经删掉的块来判断。
         for (int round = 0; round < 100; round++) {
             flow = new ControlFlow(function);
             boolean merged = false;
             for (IrBasicBlock block : new ArrayList<>(flow.blocks)) {
-                // 当前块只有这一个前驱，前驱又只能到当前块时，删掉中间的跳转，将两块指令顺次接起来。
+                // 当前块只能从这个前驱进入，前驱又只能到当前块，两段代码就一定连着执行。删掉中间的跳转，接上后一段指令。
                 if (block == flow.blocks.get(0) || flow.predecessors.get(block).size() != 1) continue;
                 IrBasicBlock pred = flow.predecessors.get(block).iterator().next();
                 if (pred == block || flow.successors.get(pred).size() != 1) continue;
                 List<Instr> list = pred.GetInstrList();
                 if (!(list.get(list.size() - 1) instanceof JumpInstr)) continue;
-                OptimizationTrace.note(list.get(list.size() - 1), "删除直跳，把 " + block.GetIrName() + " 接到 " + pred.GetIrName());
+
                 detach(list.remove(list.size() - 1));
                 for (Instr instr : block.GetInstrList()) pred.AddInstr(instr);
                 function.GetBasicBlocks().remove(block);
@@ -183,9 +168,8 @@ public final class OptimizeManager {
     }
 
     /**
-     * 对同一个局部槽合并来自所有前驱的已知值。先复制第一个前驱的出口记录，
-     * 再逐项排除其他路径缺失或取值不一致的记录。
-     * 留下的映射对每一条进入路径都成立，因此能直接作为当前块开始时的内存状态。
+     * 同一个局部变量从不同分支过来，最后一次写入的值可能不同。先拿第一个前驱的记录，再逐项和其他前驱对照。
+     * 任何一路不知道这个值，或者知道的值不一样，都不能在汇合处直接替换读取。
      */
     private static Map<IrValue, IrValue> incoming(ControlFlow flow, IrBasicBlock block,
             Map<IrBasicBlock, Map<IrValue, IrValue>> outgoing) {
@@ -201,9 +185,8 @@ public final class OptimizeManager {
     }
 
     /**
-     * 先对每个块反复模拟写入，直到块出口的已知值稳定。再顺序扫描指令，把可确定的读取登记为替换项。
-     * 局部标量沿控制流传递最近写入的值，其他地址在块内复用同一指针的读取。最后沿替换关系找到最终值，
-     * 改接使用者并删除多余读取。
+     * 先推算各块执行结束时每个局部槽里存着什么。等所有块的结果稳定，再逐条检查哪些读取能换成已知值。
+     * 普通指针可能指向同一片内存，所以这里只在同一块里、没有写入和调用隔开的情况下复用它们的读取结果。
      */
     private static void propagateMemory(IrFunction function) {
         ControlFlow flow = new ControlFlow(function);
@@ -214,7 +197,7 @@ public final class OptimizeManager {
         do {
             changed = false;
             for (IrBasicBlock block : flow.blocks) {
-                // 第一遍只模拟写入。循环回边也会带来上一轮的值，在结果稳定之前不急着改指令。
+                // 循环头既能从外面进入，也能从上一轮跳回来。先只模拟写入，反复合并各条来路，等出口记录稳定再改指令。
                 Map<IrValue, IrValue> values = incoming(flow, block, outgoing);
                 for (Instr instr : block.GetInstrList()) {
                     List<IrValue> args = instr.GetUseValueList();
@@ -226,20 +209,22 @@ public final class OptimizeManager {
         Map<Instr, IrValue> replacements = new LinkedHashMap<>();
         for (IrBasicBlock block : flow.blocks) {
             Map<IrValue, IrValue> values = incoming(flow, block, outgoing);
-            // 两张表分别记录不会经其他指针改写的局部标量，以及本块里从同一指针读过的结果。
-            // 后者遇到写入或调用就清空。
+            // 局部标量的值从各个前驱合并得到。其他指针单独记在下面这张表里，每进一个块就从空表开始。
             Map<IrValue, IrValue> loads = new HashMap<>();
             for (Instr instr : block.GetInstrList()) {
                 List<IrValue> args = instr.GetUseValueList();
                 if (instr instanceof StoreInstr) {
-                    // 普通指针可能指向刚被修改的对象，因此清空已读取的内容。独立标量按各自的槽更新，其他槽仍可保留。
+                    // 两个不同的指针也可能指向同一地址，写入后先清掉普通指针的读取记录。独立的局部槽只更新刚写入的那一个。
                     loads.clear();
-                    if (slots.contains(args.get(1))) values.put(args.get(1), args.get(0));
+                    if (slots.contains(args.get(1))) {
+                        values.put(args.get(1), args.get(0));
+                    }
                 } else if (isCall(instr)) {
                     loads.clear();
                 } else if (instr instanceof LoadInstr) {
                     IrValue pointer = args.get(0);
                     IrValue known = slots.contains(pointer) ? values.get(pointer) : loads.get(pointer);
+
                     if (known != null && known != instr) replacements.put(instr, known);
                     else loads.put(pointer, instr);
                 }
@@ -249,13 +234,13 @@ public final class OptimizeManager {
             Instr instr = replacement.getKey();
             IrValue value = replacement.getValue();
             Set<IrValue> visited = new HashSet<>();
-            // 一个读出的值可能又被存进另一个槽。沿替换链一直追到最后的值，若绕回已访问的值就放弃这条替换。
+            // 一次读取可能被换成更早的读取，而那次读取又能换成别的值。沿着这条链找到最终来源，遇到环就放弃替换。
             while (value instanceof Instr next && replacements.containsKey(next) && visited.add(value)) {
                 value = replacements.get(next);
             }
             if (value == instr || visited.contains(value)) continue;
-            OptimizationTrace.replace(instr, value, "沿已知槽值或先前读取追到最终值");
-            // 先让所有使用者改读新值，再解除旧指令对操作数的引用，最后从基本块删除旧指令。
+
+            // 先让用到读取结果的指令改用新值，再从原操作数的使用记录中去掉这次读取，最后删掉指令本身。
             instr.ModifyAllUsersToNewValue(value);
             detach(instr);
             instr.GetInBasicBlock().GetInstrList().remove(instr);
@@ -263,10 +248,8 @@ public final class OptimizeManager {
     }
 
     /**
-     * 逐条尝试常量折叠与代数化简。其余纯运算按操作、类型和操作数分组，
-     * 再检查同组中是否有支配当前块的旧定义。
-     * 折叠成功后直接替换，省去后续查找。相同的地址计算可以复用指针，
-     * 读取的内容还要单独判断是否被改写。
+     * 先看当前指令能不能直接算出结果，或者化简成已有的值。还需要计算的纯运算，再按运算种类、类型和操作数查重。
+     * 找到相同的式子还要看控制流，只有走到这里一定已经算过的结果才能复用。
      */
     private static void foldAndNumber(ControlFlow flow) {
         flow.computeDominators();
@@ -275,24 +258,23 @@ public final class OptimizeManager {
             for (Iterator<Instr> it = block.GetInstrList().iterator(); it.hasNext();) {
                 Instr instr = it.next();
                 IrValue replacement = fold(instr);
-                String rule = "常量折叠或代数化简";
+
                 if (replacement == null && isPure(instr)) {
                     String key = expressionKey(instr);
+
                     List<Instr> candidates = expressions.computeIfAbsent(key, ignored -> new ArrayList<>());
                     for (Instr previous : candidates) {
-                        // 旧计算所在块必须支配当前块。若它仅在某一条分支中执行，另一条路径到达这里时就没有可用结果。
+                        // 旧计算若只在其中一个分支执行，走另一条路过来就拿不到结果。检查支配关系可以排除这种情况。
                         if (flow.dominators.get(block).contains(previous.GetInBasicBlock())) {
                             replacement = previous;
-                            if (utils.CompilerTrace.active())
-                                rule = "公共子表达式，键 " + key + "，复用支配块 " + previous.GetInBasicBlock().GetIrName();
+
                             break;
                         }
                     }
                     if (replacement == null) candidates.add(instr);
                 }
-                // 先把后续所有引用转给替代值，再从原操作数的使用者表和当前指令列表中删除本条指令。
+                // 替代值接手原结果的所有用途。这条指令也不再读取原来的操作数，先解除引用再从块中删掉。
                 if (replacement != null) {
-                    OptimizationTrace.replace(instr, replacement, rule);
                     instr.ModifyAllUsersToNewValue(replacement);
                     detach(instr);
                     it.remove();
@@ -302,8 +284,8 @@ public final class OptimizeManager {
     }
 
     /**
-     * 把操作种类、结果类型、各操作数的类型和名字合成查重依据。加法、乘法、相等和不等先排序，
-     * 交换左右顺序仍能匹配。减法和除法保留原顺序。
+     * 用运算种类、结果类型和各操作数的类型与名字来区分表达式。
+     * 加法、乘法、相等和不等可以交换两边，先排序就能认出顺序相反的同一计算。减法和除法要保留原顺序。
      */
     private static String expressionKey(Instr instr) {
         List<String> operands = new ArrayList<>();
@@ -321,10 +303,8 @@ public final class OptimizeManager {
     }
 
     /**
-     * 按指令种类计算能在编译期确定的结果。位宽转换保留目标位数，常量算术按符号属性求值，
-     * 常量比较得到布尔值。
-     * 只有部分操作数已知时，利用恒等关系和加减项抵消，直接复用已有值或构造常量。
-     * 仍需运行时计算的表达式继续参与公共子表达式查找。
+     * 两边都是常量时，按原运算的符号和位宽求出结果。只有一边是常量时，也可以利用加零、乘一等关系省掉计算。
+     * 再看多层加减里有没有互相抵消的项。没有找到替代值的表达式，留给后面的查重过程。
      */
     private static IrValue fold(Instr instr) {
         List<IrValue> args = instr.GetUseValueList();
@@ -332,7 +312,7 @@ public final class OptimizeManager {
             for (int i = 0; i < 2; i++) {
                 if (isNumber(args.get(1 - i)) && number(args.get(1 - i)) == 0) {
                     IrValue value = args.get(i);
-                    // 已有布尔值扩展后再与零比较是否不等，结果仍是原布尔值。沿扩展链退回去就能省掉重复比较。
+                    // 布尔值扩展成整数后仍然只有零和一，再判断它是否非零，答案就是原来的布尔值。沿扩展指令往回找就能拿到它。
                     while (value instanceof ExtendInstr) value = ((Instr) value).GetUseValueList().get(0);
                     if (value.GetIrType().IsInt1Type()) return value;
                 }
@@ -347,7 +327,7 @@ public final class OptimizeManager {
             if (isNumber(left) && isNumber(right)) {
                 int a = number(left), b = number(right);
                 if (op.startsWith("s")) { a = signedNumber(left); b = signedNumber(right); }
-                // 有符号和无符号除余分开计算。遇到常量零除数时保留原运算，避免优化器自己执行除零。
+                // 除数为零时保留原指令，防止编译器自己执行除零。其余情况按原来的有符号或无符号规则求商和余数。
                 if ((op.endsWith("div") || op.endsWith("rem")) && b == 0) return null;
                 int value = switch (op) {
                     case "add" -> a + b;
@@ -359,8 +339,11 @@ public final class OptimizeManager {
                     case "urem" -> Integer.remainderUnsigned(a, b);
                     default -> throw new IllegalStateException(op);
                 };
-                return constant(value, instr.GetIrType());
+                IrValue folded = constant(value, instr.GetIrType());
+
+                return folded;
             }
+            // 只知道右边的数也能继续判断。加减零、乘除一都保留左值，乘零和对一取余则直接得到零。
             if (isNumber(right)) {
                 int n = number(right);
                 if (n == 0 && (op.equals("add") || op.equals("sub"))) return left;
@@ -370,8 +353,7 @@ public final class OptimizeManager {
             if (isNumber(left) && op.equals("add") && number(left) == 0) return right;
             if (left == right && op.equals("sub")) return constant(0, instr.GetIrType());
             if (instr.GetIrType().IsInt32Type() && (op.equals("add") || op.equals("sub"))) {
-                // 把嵌套加减拆成常量之和与各项系数。消去相反项后，若只剩常量或原来的某一个值，
-                // 就直接替换整个表达式。
+                // 展开多层加减，把同一个值出现的正负次数加起来。抵消后若只剩常数，或恰好只剩一份原值，就用它换掉整段计算。
                 Map<IrValue, Integer> terms = new LinkedHashMap<>();
                 int[] sumAndBudget = {0, 128};
                 if (collectLinear(instr, 1, terms, sumAndBudget, 0)) {
@@ -398,10 +380,8 @@ public final class OptimizeManager {
     }
 
     /**
-     * 沿三十二位加减树递归分解，常量并入总和，其他值累加各自的系数。加法保留两侧符号，
-     * 减法只改变右侧符号。
-     * 访问数量与递归深度共同控制展开规模。若中途停止，上层放弃本次化简，
-     * 避免把不完整的系数当成整个表达式。
+     * 沿三十二位加减表达式往下拆。遇到减法只翻转右边的符号，常量并入总和，其他值分别累计系数。
+     * 递归太深或访问的项太多就退出，已经统计的部分只代表半个式子，不能拿去替换原计算。
      */
     private static boolean collectLinear(IrValue value, int sign, Map<IrValue, Integer> terms,
                                          int[] sumAndBudget, int depth) {
@@ -417,9 +397,8 @@ public final class OptimizeManager {
     }
 
     /**
-     * 先去掉只写局部数组的存储，再根据活跃集合反向删除覆盖前不会被读取的标量写入。
-     * 以剩余写入、控制转移和调用等必须执行的指令为起点，沿操作数反向标记全部依赖。
-     * 没有被标记的计算与分配指令从基本块中移除。
+     * 先删除只写不读的局部数组写入，再倒着找出局部标量里没被读过就失效的写入。
+     * 从剩下必须执行的指令出发，沿操作数追到产生它们的指令。最后没有被追到的计算就可以整条删掉。
      */
     private static void removeDead(IrFunction function) {
         ArrayUses.removeWriteOnlyStores(function);
@@ -430,10 +409,8 @@ public final class OptimizeManager {
             for (int i = list.size() - 1; i >= 0; i--) {
                 Instr instr = list.get(i);
                 IrValue definition = live.definition(instr);
-                // 从块尾往前看，如果变量的新值在下一次覆盖前不会被读，就连这次写入及其对源值的需求一起去掉。
+                // 从块尾倒推到一次写入，如果这个槽里的新值在下次覆盖或退出前都用不到，就删掉写入，也不再为它保留源值。
                 if (instr instanceof StoreInstr && live.slots.contains(definition) && !active.contains(definition)) {
-                    if (utils.CompilerTrace.active()) OptimizationTrace.note(instr, "删除无后续读取的写入，槽 "
-                        + definition.GetIrName() + " 不在活跃集合 " + utils.CompilerTrace.names(active));
                     detach(instr); list.remove(i); continue;
                 }
                 active.remove(definition);
@@ -444,22 +421,20 @@ public final class OptimizeManager {
         Deque<Instr> queue = new ArrayDeque<>();
         for (IrBasicBlock block : function.GetBasicBlocks()) {
             for (Instr instr : block.GetInstrList()) {
-                // 把返回、跳转、剩余写内存等无结果指令和所有调用放进队列。即使没有使用返回值，
-                // 调用仍可能改变外部状态。
+                // 返回、跳转和剩余的写入都要保留。调用即使没人接收返回值，也可能修改外部状态，所以一起放进队列。
                 if (!instr.DefValue() || isCall(instr)) queue.add(instr);
             }
         }
         while (!queue.isEmpty()) {
             Instr instr = queue.remove();
             if (!needed.add(instr)) continue;
-            // 每遇到一个由其他指令产生的操作数，就把那条定义指令也放入队列。
-            // 已标记集合保证共享的依赖只需展开一次。
+            // 如果一个操作数是前面某条指令算出来的，那条指令也必须留下。多个地方共用同一个结果时，只追溯一次它的来源。
             for (IrValue value : instr.GetUseValueList()) if (value instanceof Instr dependency) queue.add(dependency);
         }
         for (IrBasicBlock block : function.GetBasicBlocks()) {
             block.GetInstrList().removeIf(instr -> {
                 if (needed.contains(instr)) return false;
-                if (utils.CompilerTrace.active()) OptimizationTrace.note(instr, instr.GetIrName() + " 未被有效指令的依赖链标记");
+
                 detach(instr);
                 return true;
             });
@@ -467,10 +442,8 @@ public final class OptimizeManager {
     }
 
     /**
-     * 通过回边确定循环范围，把操作数在进入循环前就已确定、提前执行也安全的计算移到前置块。
-     * 读取指令还要证明相关内存不会在循环中改变。
-     * 每次移动保留原指令对象，原来的使用关系仍然有效。
-     * 继续扫描可将依赖已移出结果的其他计算也移到循环外。
+     * 先用回边圈出一整个循环，再找每轮都算出同一个值的指令。只有提前执行也安全，才移到循环前面。
+     * 对读取还要多查一步，地址相同并不能保证里面存的值每轮都相同。
      */
     private static void hoistInvariants(IrFunction function, FunctionEffects effects) {
         ControlFlow flow = new ControlFlow(function);
@@ -478,8 +451,7 @@ public final class OptimizeManager {
         Map<IrBasicBlock, Set<IrBasicBlock>> loops = new LinkedHashMap<>();
         for (IrBasicBlock tail : flow.blocks) {
             for (IrBasicBlock header : flow.successors.get(tail)) {
-                // 回边的终点支配起点。沿前驱从各条回边往回找，把通向同一循环头的路径合在一起，
-                // 避免漏看某条路径上的写入。
+                // 回边指向的循环头支配回边的起点。从各个起点沿前驱往回找，把回到同一循环头的路径合起来，才不会漏掉某条路径上的写入。
                 if (!flow.dominators.get(tail).contains(header)) continue;
                 Set<IrBasicBlock> loop = loops.computeIfAbsent(header, ignored -> new LinkedHashSet<>());
                 loop.add(header);
@@ -494,7 +466,7 @@ public final class OptimizeManager {
         for (var entry : loops.entrySet()) {
             Set<IrBasicBlock> loop = entry.getValue();
             Set<IrValue> slots = scalarSlots(function);
-            // 选择唯一的循环外前驱，并确认它只通向循环头。外提的指令插在这个块的最后一次跳转之前。
+            // 找到唯一从循环外进入的块，再确认它没有别的去处。这样移到这里的计算不会跑到无关分支上。
             List<IrBasicBlock> outside = flow.predecessors.get(entry.getKey()).stream().filter(b -> !loop.contains(b)).toList();
             if (outside.size() != 1) continue;
             IrBasicBlock preheader = outside.get(0);
@@ -507,8 +479,7 @@ public final class OptimizeManager {
                         Instr instr = it.next();
                         boolean stableLoad = instr instanceof LoadInstr &&
                             stableMemory(instr.GetUseValueList().get(0), slots, loop, effects);
-                        // 地址计算本身留在循环里。除法和取余还要确认除数是非零常量，
-                        // 以免在循环一次都不执行时提前触发除零。
+                        // 这里保留循环里的元素地址计算。除法和取余只有除数是非零常量才继续检查，避免循环原本一次也不执行却提前触发除零。
                         if ((!isPure(instr) && !stableLoad) || instr instanceof GepInstr) continue;
                         if (instr instanceof AluInstr alu && (alu.GetOpName().endsWith("div") || alu.GetOpName().endsWith("rem"))) {
                             IrValue divisor = alu.GetUseValueList().get(1);
@@ -516,16 +487,13 @@ public final class OptimizeManager {
                         }
                         boolean invariant = true;
                         for (IrValue value : instr.GetUseValueList()) {
-                            // 操作数必须在循环外产生，而且每条到达插入位置的路径都已经算出它。移走一条定义后，
-                            // 再扫描一轮可能让后续使用者也满足条件。
+                            // 所有操作数都得在循环外算好，而且从哪条路走到前置块都能拿到。
+                            // 一条定义被移出去以后，依赖它的下一条指令也可能符合条件，所以还要再扫一轮。
                             if (value instanceof Instr definition && (loop.contains(definition.GetInBasicBlock()) ||
                                 !flow.dominators.get(preheader).contains(definition.GetInBasicBlock()))) invariant = false;
                         }
                         if (invariant) {
-                            if (utils.CompilerTrace.active()) OptimizationTrace.note(instr, "循环头 " + entry.getKey().GetIrName()
-                                + "，循环块 " + utils.CompilerTrace.names(loop) + "，移动到 " + preheader.GetIrName()
-                                + (stableLoad ? "，循环内存稳定" : "，操作数均为循环不变量"));
-                            // 插在前置块的终结指令之前，保证进入循环时值已算好。后续回边只回到循环头，不会反复执行这条计算。
+                            // 把计算插到前置块的跳转之前。第一次进入循环时结果已经就绪，后面每轮只跳回循环头，不会重复执行这条指令。
                             it.remove(); preheader.AddInstrBeforeTerminator(instr); changed = true;
                         }
                     }
@@ -535,10 +503,8 @@ public final class OptimizeManager {
     }
 
     /**
-     * 判断循环里的读取能否改成进入循环前只读一次。逐条回溯写入地址的根对象，
-     * 查找可能覆盖该局部标量或全局标量的写入。
-     * 局部槽的地址没有传出。全局量还可能经未知指针或其他函数被修改，
-     * 因此额外检查写入来源和调用副作用。
+     * 要把循环里的读取挪到入口，先沿每次写入的地址找到最初的对象，检查有没有写到同一处。
+     * 局部槽的地址没有传出去，全局标量却可能被其他指针或被调函数改写，所以还要排查来源不明的写入和调用。
      */
     private static boolean stableMemory(IrValue pointer, Set<IrValue> slots,
                                         Set<IrBasicBlock> loop, FunctionEffects effects) {

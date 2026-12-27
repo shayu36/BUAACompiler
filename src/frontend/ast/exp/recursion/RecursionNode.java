@@ -29,7 +29,7 @@ public abstract class RecursionNode extends ComputeExp {
     
     // 与 AddNode 的区别：只解析并收进 nodeList，先不挂到 components 上
     protected void AddNodeList(Node node) {
-        node.ParseWithTrace();
+        node.Parse();
         this.nodeList.add(node);
     }
     

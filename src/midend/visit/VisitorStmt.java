@@ -26,7 +26,6 @@ import midend.llvm.value.IrLoop;
 import midend.llvm.value.IrValue;
 import midend.symbol.FuncSymbol;
 import midend.symbol.SymbolManger;
-import utils.DebugTrace;
 
 import java.util.ArrayList;
 
@@ -35,10 +34,6 @@ import static midend.llvm.IrBuilder.LoopStackPush;
 
 public class VisitorStmt {
     public static void VisitStmt(Stmt stmt) {
-        DebugTrace.Run("IR", stmt, "语句 " + stmt.GetStmtType(), () -> VisitStmtBody(stmt));
-    }
-    
-    private static void VisitStmtBody(Stmt stmt) {
         switch (stmt.GetStmtType()) {
             case BlockStmt -> VisitBlockStmt(stmt);
             case ExpStmt -> VisitExpStmt(stmt);
@@ -50,7 +45,6 @@ public class VisitorStmt {
             case SwitchStmt -> VisitSwitchStmt(stmt);
             case BreakStmt -> VisitBreakStmt(stmt);
             case ContinueStmt -> VisitContinueStmt(stmt);
-            default -> System.err.println("illegal stmt type: " + stmt.GetStmtType());
         }
     }
 

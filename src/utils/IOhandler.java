@@ -3,14 +3,11 @@ import backend.BackEnd;
 import error.Error;
 import error.ErrorRecorder;
 import frontend.FrontEnd;
-import frontend.ast.Node;
 import frontend.lexer.Token;
 import midend.MidEnd;
 import midend.llvm.IrModule;
 import optimize.OptimizeManager;
-import midend.symbol.SymbolTable;
 
-import java.io.ByteArrayInputStream;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -33,15 +30,7 @@ public class IOhandler {
     private static final Path MIPS_OUTPUT = Path.of("mips.txt");
 
     public static void setIO() throws IOException {
-        // 用同一份源码字节进行编译和行号对照，避免编译过程中保存下一题导致错位。
-        Path source = Path.of("testfile.txt");
-        if (CompilerTrace.ENABLED) {
-            byte[] bytes = Files.readAllBytes(source);
-            CompilerTrace.start(bytes);
-            input = new PushbackInputStream(new ByteArrayInputStream(bytes), 16);
-        } else {
-            input = new PushbackInputStream(new FileInputStream(source.toFile()), 16);
-        }
+        input = new PushbackInputStream(new FileInputStream("testfile.txt"), 16);
         if (Setting.PRINT_MIPS) {
             Files.deleteIfExists(MIPS_OUTPUT);
         }
@@ -69,31 +58,48 @@ public class IOhandler {
         return input;
     }
 
+    // 文件和控制台共用本次编译生成的文本，分区标题只在控制台显示。
+    private static void printResult(FileOutputStream file, boolean console, String title, String text)
+        throws IOException {
+        if (file != null) {
+            file.write(text.getBytes(StandardCharsets.UTF_8));
+        }
+        if (console) {
+            System.out.println("========== " + title + " ==========");
+            System.out.print(text);
+            if (!text.endsWith("\n")) {
+                System.out.println();
+            }
+            System.out.println();
+        }
+    }
+
     public static void PrintTokenList() throws IOException {
-        if (!Setting.PRINT_LEXER) {
+        boolean console = Setting.CONSOLE && Setting.CONSOLE_LEXER;
+        if (lexerOutputFile == null && !console) {
             return;
         }
-        ArrayList<Token> tokenList = FrontEnd.GetTokenList();
-        for (Token token : tokenList) {
-            String string = token.GetTokenType() + " " + token.GetStringValue() + "\n";
-            lexerOutputFile.write(string.getBytes(StandardCharsets.UTF_8));
+        StringBuilder text = new StringBuilder();
+        for (Token token : FrontEnd.GetTokenList()) {
+            text.append(token.GetTokenType()).append(' ').append(token.GetStringValue()).append('\n');
         }
+        printResult(lexerOutputFile, console, "词法分析 (lexer.txt)", text.toString());
     }
 
     public static void PrintAstTree() throws IOException {
-        if (!Setting.PRINT_PARSER) {
+        boolean console = Setting.CONSOLE && Setting.CONSOLE_PARSER;
+        if (parserOutputFile == null && !console) {
             return;
         }
-        Node astTree = FrontEnd.GetAstTree();
-        parserOutputFile.write(astTree.toString().getBytes(StandardCharsets.UTF_8));
+        printResult(parserOutputFile, console, "语法分析 (parser.txt)", FrontEnd.GetAstTree().toString());
     }
 
     public static void PrintSymbolTable() throws IOException {
-        if (!Setting.PRINT_SYMBOL) {
+        boolean console = Setting.CONSOLE && Setting.CONSOLE_SYMBOL;
+        if (symbolOutputFile == null && !console) {
             return;
         }
-        SymbolTable rootSymbolTable = MidEnd.GetrootSymbolTable();
-        symbolOutputFile.write(rootSymbolTable.toString().getBytes(StandardCharsets.UTF_8));
+        printResult(symbolOutputFile, console, "符号表 (symbol.txt)", MidEnd.GetrootSymbolTable().toString());
     }
 
     public static void PrintLlvm() throws IOException {
@@ -124,18 +130,16 @@ public class IOhandler {
 
     public static void PrintOptimizedOutputs() throws IOException {
         IrModule module = MidEnd.GetIrModule();
-        CompilerTrace.bindNames(module);
         String beforeIr = module.toString();
         String beforeMips = Setting.PRINT_MIPS ? BackEnd.GenerateMips(module, false) : "";
         OptimizeManager.optimize(module);
-        CompilerTrace.captureOptimized(module);
         String afterIr = module.toString();
         String afterMips = Setting.PRINT_MIPS ? BackEnd.GenerateMips(module, true) : "";
         Files.writeString(artifactPath("前", "中间"), beforeIr, StandardCharsets.UTF_8);
         Files.writeString(artifactPath("后", "中间"), afterIr, StandardCharsets.UTF_8);
-        if (Setting.PRINT_LLVM) {
-            llvmOutputFile.write((Setting.OPTIMIZED_OUTPUT ? afterIr : beforeIr).getBytes(StandardCharsets.UTF_8));
-        }
+        String irTitle = Setting.OPTIMIZED_OUTPUT ? "LLVM IR · 优化后" : "LLVM IR · 优化前";
+        printResult(llvmOutputFile, Setting.CONSOLE && Setting.CONSOLE_IR,
+            irTitle + " (llvm_ir.txt)", Setting.OPTIMIZED_OUTPUT ? afterIr : beforeIr);
         if (Setting.PRINT_MIPS) {
             Files.writeString(artifactPath("前", "目标"), beforeMips, StandardCharsets.UTF_8);
             Files.writeString(artifactPath("后", "目标"), afterMips, StandardCharsets.UTF_8);
