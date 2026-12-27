@@ -241,8 +241,9 @@ final class TraceAnswers {
         out.append(links).append("\n\n");
     }
 
-    void render(StringBuilder out, List<String> source, boolean compiled) {
+    void render(StringBuilder out, List<String> source, boolean compiled, VariableAllocationTrace variables) {
         overview(out, source.size());
+        variables.render(out);
         out.append("<a id=\"source\"></a>\n\n## 源码行索引\n\n");
         for (int i = 0; i < source.size(); i++) line(out, i + 1, source.get(i).strip(), compiled);
         if (!compiled) return;

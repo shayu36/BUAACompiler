@@ -3,6 +3,7 @@ package utils;
 import frontend.ast.decl.ConstDef;
 import frontend.ast.decl.VarDef;
 import frontend.ast.func.FuncFormalParamS;
+import frontend.ast.func.FuncFormalParam;
 import midend.llvm.IrModule;
 import midend.llvm.constant.IrConstantString;
 import midend.llvm.instr.*;
@@ -27,6 +28,7 @@ public final class CompilerTrace {
     private final PrintWriter body;
     private final List<String> source;
     private final TraceAnswers answers = new TraceAnswers();
+    private final VariableAllocationTrace variables = new VariableAllocationTrace();
     private final Map<IrValue, String> identifiers = new IdentityHashMap<>();
     private final Map<IrValue, Origin> derived = new IdentityHashMap<>();
     private final List<String> sections = new ArrayList<>();
@@ -96,6 +98,10 @@ public final class CompilerTrace {
         Set<Integer> refs = new TreeSet<>();
         for (IrValue input : inputs) refs.addAll(lines(input));
         current.derived.put(instruction, new Origin(refs, operation));
+        boolean copied = operation.equals("单块内联") || operation.equals("多块内联") || operation.startsWith("展开第 ");
+        if (inputs.length > 0 && (instruction instanceof AllocateInstr || copied)) {
+            current.variables.associate(inputs[0], instruction, instruction);
+        }
         if (instruction instanceof AllocateInstr && inputs.length > 0) {
             IrValue original = inputs[0];
             if (original instanceof IrGlobalValue || original instanceof IrParameter || original instanceof AllocateInstr)
@@ -134,28 +140,39 @@ public final class CompilerTrace {
         if (!active()) return;
         current.answers.capture(module, false);
         Map<IrValue, String> ids = current.identifiers;
-        for (IrGlobalValue g : module.GetGlobalValues()) bindDeclaration(g);
+        for (IrGlobalValue g : module.GetGlobalValues()) bindDeclaration(g, "");
         for (IrFunction f : module.GetFunctions()) {
             var definition = DebugTrace.OriginOf(f);
             if (definition != null) for (var child : definition.GetDebugChildren()) {
                 if (child instanceof FuncFormalParamS params) {
                     var symbols = params.GetFormalParamList();
-                    for (int i = 0; i < Math.min(symbols.size(), f.GetParameterList().size()); i++)
-                        ids.put(f.GetParameterList().get(i), symbols.get(i).GetSymbolName());
+                    var paramNodes = params.GetDebugChildren().stream().filter(FuncFormalParam.class::isInstance).toList();
+                    for (int i = 0; i < Math.min(symbols.size(), f.GetParameterList().size()); i++) {
+                        IrParameter parameter = f.GetParameterList().get(i);
+                        String name = symbols.get(i).GetSymbolName();
+                        ids.put(parameter, name);
+                        int line = i < paramNodes.size() ? paramNodes.get(i).GetTraceLine() : definition.GetTraceLine();
+                        current.variables.declare(parameter, value(f), name, "形参", line);
+                    }
                 }
             }
             for (IrBasicBlock block : f.GetBasicBlocks()) for (Instr instr : block.GetInstrList())
-                if (instr instanceof AllocateInstr) bindDeclaration(instr);
+                if (instr instanceof AllocateInstr) bindDeclaration(instr, value(f));
             for (IrBasicBlock block : f.GetBasicBlocks()) for (Instr instr : block.GetInstrList()) {
+                if (instr instanceof LoadInstr) current.variables.associate(instr.GetUseValueList().get(0), instr, instr);
                 if (!(instr instanceof StoreInstr)) continue;
                 IrValue source = instr.GetUseValueList().get(0), slot = instr.GetUseValueList().get(1);
                 if (source instanceof IrParameter && DebugTrace.OriginOf(slot) == definition && ids.containsKey(source))
                     ids.put(slot, ids.get(source));
+                if (source instanceof IrParameter && DebugTrace.OriginOf(slot) == definition)
+                    current.variables.associate(source, slot, instr);
                 // 只给本行直接存入局部变量的计算结果取别名。常量、地址、其他变量的读取不能整体改名。
                 if (slot instanceof AllocateInstr && ids.containsKey(slot) && source instanceof Instr
                     && (source instanceof CallInstr || source instanceof AluInstr
                         || source instanceof LoadInstr load && load.GetUseValueList().get(0) instanceof GepInstr)
                     && !Collections.disjoint(lines(instr), lines(source))) ids.putIfAbsent(source, ids.get(slot));
+                if (slot instanceof AllocateInstr && source instanceof Instr &&
+                    !Collections.disjoint(lines(instr), lines(source))) current.variables.associate(slot, source, instr);
             }
         }
     }
@@ -164,10 +181,37 @@ public final class CompilerTrace {
         if (active()) current.answers.capture(module, true);
     }
 
-    private static void bindDeclaration(IrValue value) {
+    private static void bindDeclaration(IrValue value, String owner) {
         var node = DebugTrace.OriginOf(value);
-        if (node instanceof VarDef v) current.identifiers.put(value, v.GetIdent().GetTokenString());
-        if (node instanceof ConstDef c) current.identifiers.put(value, c.GetIdent().GetTokenString());
+        String name;
+        if (node instanceof VarDef v) name = v.GetIdent().GetTokenString();
+        else if (node instanceof ConstDef c) name = c.GetIdent().GetTokenString();
+        else return;
+        current.identifiers.put(value, name);
+        String kind = owner.isEmpty() ? "全局数据" : value instanceof AllocateInstr a && a.GetTargetType().IsArrayType()
+            ? "局部数组" : "局部变量";
+        current.variables.declare(value, owner, name, kind, node.GetTraceLine());
+    }
+
+    /** 只沿已经发生的优化传播变量与计算值的对应关系。 */
+    public static void variableReplacement(IrValue from, IrValue to) {
+        current.variables.associate(from, to, from);
+    }
+
+    /** 将新插入的读取与被读取的源码对象关联。 */
+    public static void variableRead(LoadInstr load) {
+        current.variables.associate(load.GetUseValueList().get(0), load, load);
+    }
+
+    public static void variableLayoutStarted() { current.variables.layoutStarted(); }
+
+    public static void variablePlacement(String function, IrValue value, String place, String savedAt) {
+        current.variables.place(functionName(function), value, place, savedAt);
+    }
+
+    public static void variableLiveAcross(IrValue value, Instr call) {
+        String target = call instanceof CallInstr c ? code(CompilerTrace.value(c.GetTargetFunction())) : "输入输出";
+        current.variables.liveAcross(value, target, lines(call));
     }
 
     public static String functionName(String name) {
@@ -246,12 +290,13 @@ public final class CompilerTrace {
         if (sequence != 0) {
             out.append("`llvm_ir.txt` 和 `mips.txt` 当前选用**优化")
                 .append(Setting.OPTIMIZED_OUTPUT ? "后" : "前").append("**版本。以下分别说明优化过程和两版代码的差别。\n\n")
+                .append(variables.available() ? "[查变量与寄存器](#variables) · " : "")
                 .append("[按源码行查](#source) · [按考点查](#topics) · [按函数查](#functions) · [优化执行统计](#passes)\n\n")
                 .append(String.join(" · ", sections)).append("\n\n")
                 .append("点击答案旁的编号可核对具体指令。**前** 表示原始代码的翻译，**优** 表示优化变换，**后** 表示优化后的翻译。")
                 .append("行号取自语句或表达式的起始位置。内联与展开会关联多个来源，输入值和运行时分支仍取决于题设。\n\n");
         }
-        answers.render(out, source, sequence != 0);
+        answers.render(out, source, sequence != 0, variables);
         if (sequence != 0) out.append("\n<a id=\"passes\"></a>\n\n## 优化执行统计\n\n").append(summary);
         return out.toString();
     }

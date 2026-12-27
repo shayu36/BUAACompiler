@@ -5,7 +5,6 @@ import error.ErrorRecorder;
 import error.ErrorType;
 import frontend.ast.Node;
 import frontend.ast.SyntaxType;
-import frontend.ast.exp.ComputeExp;
 import frontend.ast.token.TokenNode;
 import frontend.lexer.TokenType;
 
@@ -54,18 +53,21 @@ public class LOrExp extends RecursionNode {
     
     @Override
     public String GetExpType() {
+        String type = GetOperandType();
+        return "INT".equals(type) || "CHAR".equals(type) ? "INT" : type;
+    }
+
+    // 穿过没有逻辑运算符的包装节点，取得操作数原类型；实际 && 或 || 的结果为 INT。
+    // 不能直接调用子节点 GetExpType()，否则单个 CHAR 会提前被视为 INT。
+    public String GetOperandType() {
         if (components.size() == 1) {
-            String type = ((ComputeExp) components.get(0)).GetExpType();
-            if ("ERROR".equals(type)) {
-                return "ERROR";
-            }
-            return "INT".equals(type) || "CHAR".equals(type) ? "INT" : type;
+            return ((LAndExp) components.get(0)).GetOperandType();
         }
         
-        ComputeExp left = (ComputeExp) components.get(0);
-        ComputeExp right = (ComputeExp) components.get(2);
-        String leftType = left.GetExpType();
-        String rightType = right.GetExpType();
+        LOrExp left = (LOrExp) components.get(0);
+        LAndExp right = (LAndExp) components.get(2);
+        String leftType = left.GetOperandType();
+        String rightType = right.GetOperandType();
         
         if ("ERROR".equals(leftType) || "ERROR".equals(rightType)) {
             return "ERROR";
@@ -73,7 +75,7 @@ public class LOrExp extends RecursionNode {
 
         boolean leftIsBasic = leftType.equals("INT") || leftType.equals("CHAR");
         boolean rightIsBasic = rightType.equals("INT") || rightType.equals("CHAR");
-        if (!leftIsBasic || !rightIsBasic) {
+        if (!leftIsBasic || !rightIsBasic || !leftType.equals(rightType)) {
             TokenNode operator = (TokenNode) components.get(1);
             ErrorRecorder.AddError(
                 new Error(

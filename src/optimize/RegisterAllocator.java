@@ -34,6 +34,9 @@ public final class RegisterAllocator {
         StringBuilder scan = trace ? new StringBuilder() : null;
         Set<Integer> sourceLines = trace ? new TreeSet<>() : null;
         slots = analysis.slots;
+        if (trace) for (IrBasicBlock block : function.GetBasicBlocks()) {
+            for (Instr instr : block.GetInstrList()) if (instr instanceof LoadInstr load) CompilerTrace.variableRead(load);
+        }
         Map<IrValue, Set<IrValue>> graph = new LinkedHashMap<>();
         Map<IrValue, Integer> references = new HashMap<>();
         Map<IrValue, Set<IrValue>> copies = new HashMap<>();
@@ -83,7 +86,10 @@ public final class RegisterAllocator {
                 // 调用返回后仍要读取的值。
                 if (IrSupport.isCall(instr)) {
                     acrossCalls.addAll(live);
-                    if (trace) scan.append("  跨调用存活=").append(CompilerTrace.names(live));
+                    if (trace) {
+                        scan.append("  跨调用存活=").append(CompilerTrace.names(live));
+                        for (IrValue value : live) CompilerTrace.variableLiveAcross(value, instr);
+                    }
                 }
                 if (trace && copySource != null) scan.append("  等值复制，跳过与 ").append(copySource.GetIrName()).append(" 的本次连边");
                 // 加回本条指令读取的值后，集合就表示执行这条指令之前必须准备好的内容。

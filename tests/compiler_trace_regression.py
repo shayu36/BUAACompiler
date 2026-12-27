@@ -53,6 +53,11 @@ class TraceTests(unittest.TestCase):
         after = self.compile(case, "-Dcompiler.debug=false", "-Dcompiler.trace=true")
         self.assertEqual(before, after)
         report = (case / "compiler_trace.md").read_text(encoding="utf-8")
+        variables = report.split("## 源码变量与寄存器分配")[1].split("## 源码行索引")[0]
+        self.assertRegex(variables, r"\| `pick` \| `z` \|[^\n]*56\(\$sp\)[^\n]*\$s3")
+        self.assertRegex(variables, r"\| `pick` \| `v` \|[^\n]*\$s0[^\n]*sw \$s0, 16\(\$sp\)")
+        self.assertRegex(variables, r"\| `main` \| `s` \|[^\n]*常量记录[^\n]*`3`")
+        self.assertEqual(len(re.findall(r"\| (?:全局|`\w+`) \| `a` \|", variables)), 2)
         for keyword in ["源码行索引", "考点索引", "函数索引", "L14", "L2", "@f_pick",
                         "第 5 个实参", "16($sp)", "数组寻址", "跨调用", "栈帧", "冲突",
                         "SmallFunctionInline", "删除", "新增", "优化前", "优化后",
@@ -125,12 +130,12 @@ int main() { int x; x=get_int(); show(x); return 0; }
 
     def test_enabled_and_error(self):
         case = self.root / "default"
-        output = self.compile(case, "-Dcompiler.optimize=off")
+        output = self.compile(case, "-Dcompiler.optimize=off", "-Dcompiler.trace=true")
         path = case / "compiler_trace.md"
         report = path.read_text(encoding="utf-8")
         self.assertIn("当前选用**优化前**", report)
         self.assertFalse(output["mips.txt"].decode("utf-8").strip() in report)
-        self.compile(case, source="int main(){return missing;}\n")
+        self.compile(case, "-Dcompiler.trace=true", source="int main(){return missing;}\n")
         report = path.read_text(encoding="utf-8")
         self.assertIn("跳过", report)
         self.assertNotIn("@f_pick", report)
@@ -148,7 +153,7 @@ int main() {{
     return 0;
 }}
 """
-            files = self.compile(case, "-Dcompiler.debug=false", source=source)
+            files = self.compile(case, "-Dcompiler.debug=false", "-Dcompiler.trace=true", source=source)
             self.assertFalse(files["error.txt"])
             text = (case / "compiler_trace.md").read_text(encoding="utf-8")
             self.assertNotIn(previous, text)
@@ -166,6 +171,11 @@ int main() {{
             overview = text.split("## 源码行索引", 1)[0]
             self.assertIn("本次源码", overview)
             self.assertIn(f"`{name}`", overview)
+            allocation = text.split("## 源码变量与寄存器分配")[1].split("## 源码行索引")[0]
+            self.assertIn(f"| `{name}` |", allocation)
+            self.assertIn("| `amount` |", allocation)
+            self.assertIn("| `number` |", allocation)
+            self.assertNotIn(previous, allocation)
             self.check_mapping(text, files)
 
     def test_distinct_inline_sites_and_calls(self):
@@ -181,7 +191,7 @@ int main() {
     return 0;
 }
 """
-        self.assertFalse(self.compile(case, source=program)["error.txt"])
+        self.assertFalse(self.compile(case, "-Dcompiler.trace=true", source=program)["error.txt"])
         report = (case / "compiler_trace.md").read_text(encoding="utf-8")
         definition = report.split("**L2**")[1].split("**L3**")[0]
         for expected in ["调用点 L6", "调用点 L7", "n + 5"]:

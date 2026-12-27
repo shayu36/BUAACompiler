@@ -17,8 +17,8 @@ public class AluInstr extends Instr {
             case "+" -> "add";
             case "-" -> "sub";
             case "*" -> "mul";
-            case "/" -> "sdiv";
-            case "%" -> "srem";
+            case "/" -> GetIrType().IsInt8Type() ? "udiv" : "sdiv";
+            case "%" -> GetIrType().IsInt8Type() ? "urem" : "srem";
             case "udiv" -> "udiv";
             case "urem" -> "urem";
             default -> throw new RuntimeException("illegal alu op");

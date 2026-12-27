@@ -205,6 +205,7 @@ final class OptimizationTrace {
     static void replace(Instr old, IrValue value, String reason) {
         if (!CompilerTrace.active()) return;
         String source = code(CompilerTrace.expression(old)), target = code(value(value));
+        CompilerTrace.variableReplacement(old, value);
         String result;
         if (old instanceof LoadInstr) {
             result = "读取 " + source + " 时，" + (reason.startsWith("从全局") ? "从全局初始化数据确定其值为 "

@@ -49,6 +49,9 @@ import static backend.MipsRuntime.Builtin;
  * 最后根据相邻指令及跳转目标缩短代码。
  */
 public final class BackEnd {
+    /** 每次分派中间指令前更新，进入取数、计算或访存函数后仍可看到当前翻译位置。 */
+    public static String CurrentTranslation = "尚未开始后端翻译";
+
     private final MipsModule mips = new MipsModule();
     private final MipsRuntime runtime = new MipsRuntime();
     private MipsFrame frame;
@@ -66,6 +69,7 @@ public final class BackEnd {
     private final java.util.Map<String, Long> dataOffsets = new java.util.HashMap<>();
     private long dataSize;
     private boolean usesGlobalBase;
+    private String currentFunction;
 
     /** 创建新的生成器，使用默认的栈式布局。每次生成都有独立的数据偏移、跳转标签计数和输出缓冲区。 */
     public static String GenerateMips(IrModule irModule) {
@@ -89,6 +93,7 @@ public final class BackEnd {
      * 合并数据段与代码段。
      */
     private String lowerModule(IrModule irModule) {
+        CurrentTranslation = (optimized ? "优化后" : "优化前") + "：准备生成数据和函数";
         if (utils.CompilerTrace.active()) trace = new BackendTrace(optimized, mips);
         effects = optimized ? new FunctionEffects(irModule) : null;
         if (optimized) mips.data.append(".align 2\n__sysy_global_base:\n");
@@ -117,11 +122,13 @@ public final class BackEnd {
         for (IrFunction function : irModule.GetFunctions()) {
             emitFunction(function);
         }
+        CurrentTranslation = (optimized ? "优化后" : "优化前") + "：生成输入输出辅助函数";
         int runtimeText = mips.text.length(), runtimeData = mips.data.length();
         runtime.emit(mips);
         String helperCode = trace == null ? "" : mips.text.substring(runtimeText);
         if (usesGlobalBase) mips.text.insert(globalBaseInitialization, "    la $gp, __sysy_global_base\n");
         if (trace != null) trace.prepare(helperCode, mips.data.substring(runtimeData), usesGlobalBase);
+        CurrentTranslation = (optimized ? "优化后" : "优化前") + "：整理汇编";
         if (optimized && !System.getProperty("compiler.peephole", "on").equalsIgnoreCase("off")) {
             LocalPeephole.run(mips.text, trace);
         }
@@ -136,6 +143,7 @@ public final class BackEnd {
             mips.text.append(compact);
         }
         if (trace != null) trace.finalLines();
+        CurrentTranslation = (optimized ? "优化后" : "优化前") + "：后端翻译完成";
         return mips.toString();
     }
 
@@ -219,6 +227,8 @@ public final class BackEnd {
      * 按入口使用的偏移恢复寄存器，再弹栈返回。
      */
     private void emitFunction(IrFunction function) {
+        currentFunction = function.GetIrName();
+        CurrentTranslation = (optimized ? "优化后" : "优化前") + " | 函数 " + currentFunction + " | 准备栈帧和函数入口";
         branchComparisons.clear();
         if (optimized) {
             for (IrBasicBlock block : function.GetBasicBlocks()) {
@@ -288,6 +298,7 @@ public final class BackEnd {
                     || instr instanceof BranchInstr branch && branchComparisons.contains(branch.GetCond()));
             }
         }
+        CurrentTranslation = (optimized ? "优化后" : "优化前") + " | 函数 " + currentFunction + " | 生成统一出口";
         int epilogueStart = mips.text.length();
         // 各返回点先给出返回值，再汇入这里。恢复寄存器、弹栈和跳回调用点的代码全函数只生成一份。
         mips.label(returnLabel);
@@ -311,11 +322,26 @@ public final class BackEnd {
         return function.IsMainFunction() ? "__sysy_main" : function.GetMipsLabel();
     }
 
+    /** 优先采用优化追踪记录的关联行号，原始指令则可直接读取语法节点的行号；未记录时明确标出。 */
+    //加监视backend.BackEnd.CurrentTranslation
+    private void updateCurrentTranslation(Instr instr) {
+        var lines = new java.util.TreeSet<>(utils.CompilerTrace.lines(instr));
+        var origin = utils.DebugTrace.OriginOf(instr);
+        if (lines.isEmpty() && origin != null && origin.GetTraceLine() > 0) lines.add(origin.GetTraceLine());
+        String source = lines.isEmpty() ? "未记录源码位置" : "源码行 " + lines;
+        IrBasicBlock block = instr.GetInBasicBlock();
+        CurrentTranslation = (optimized ? "优化后" : "优化前")
+            + " | 函数 " + currentFunction
+            + " | 基本块 " + (block == null ? "未关联" : block.GetIrName())
+            + " | " + source + "\n" + instr.toString().strip();
+    }
+
     /**
      * 按指令种类翻译。读内存先取数再保存结果，写内存先取得待写值，再按目标类型选择宽度。
      * 返回、跳转和调用会改变执行位置，分别转到统一出口、目标基本块或被调函数。
      */
     private void emitInstruction(Instr instr) {
+        updateCurrentTranslation(instr);
         List<IrValue> operands = instr.GetUseValueList();
         switch (instr.GetInstrType()) {
             // 局部对象的空间已计入帧长。执行到声明处无需再次移动栈顶。

@@ -54,6 +54,8 @@ final class BackendTrace {
      * 真正的寻址用字节偏移。
      */
     void data(IrValue value, int mark, long offset) {
+        if (optimized && value instanceof IrGlobalValue)
+            CompilerTrace.variablePlacement("", value, "数据段 " + code(value.GetMipsLabel()) + "，字节偏移 " + offset, null);
         String layout = "按字节存放字符并在末尾补零。";
         if (value instanceof IrGlobalValue global) {
             var type = global.GetInitializer().GetIrType();
@@ -84,6 +86,7 @@ final class BackendTrace {
         function = f.GetIrName();
         frame = layout;
         allocator = allocation;
+        if (optimized) CompilerTrace.variableLayoutStarted();
         int count = 0;
         StringBuilder slots = new StringBuilder();
         for (IrBasicBlock block : f.GetBasicBlocks()) for (Instr instr : block.GetInstrList()) {
@@ -116,6 +119,12 @@ final class BackendTrace {
         for (int i = 0; i < f.GetParameterList().size(); i++) {
             IrValue parameter = f.GetParameterList().get(i);
             String dest = home(parameter);
+            if (optimized) {
+                String from = i < 4 ? "$a" + i : frame.offsetOf(parameter) + "($sp)";
+                String place = from.equals(dest) ? "形参使用 " + code(dest)
+                    : "形参从 " + code(from) + " 转入 " + code(dest);
+                CompilerTrace.variablePlacement(function, parameter, place, savedRegister(parameter));
+            }
             answer.append("第 ").append(i + 1).append(" 个形参 ").append(code(value(parameter)));
             if (optimized && i < 4) {
                 String incoming = "$a" + i;
@@ -143,6 +152,30 @@ final class BackendTrace {
         CompilerTrace.event("栈帧与形参接收", function, "`MipsFrame` 分配槽，`BackEnd.emitFunction` 建栈并搬入参数。",
             CompilerTrace.lines(f), text.toString(), answer.toString());
     }
+
+    private String savedRegister(IrValue value) {
+        String register = allocator.registers.get(value);
+        Integer offset = frame.savedOffsets.get(register);
+        return offset == null ? null : code("sw " + register + ", " + offset + "($sp)")
+            + " 保存旧值，返回时用 " + code("lw " + register + ", " + offset + "($sp)") + " 恢复";
+    }
+
+    /** 直接读取已确定的寄存器和栈位置。局部栈槽即使未被读写，也会占用帧空间。 */
+    private void recordVariable(Instr instr) {
+        if (!instr.DefValue()) return;
+        String register = allocator.registers.get(instr);
+        String position;
+        if (instr instanceof AllocateInstr allocation) {
+            String stack = code(frame.offsetOf(allocation) + "($sp)");
+            position = register != null && allocator.slots.contains(allocation)
+                ? "变量读写用 " + code(register) + "，帧内预留 " + stack
+                : "对象位于 " + stack + "，占 " + MipsFrame.sizeOf(allocation.GetTargetType()) + " 字节";
+        } else {
+            position = "计算值使用 " + code(home(instr));
+        }
+        CompilerTrace.variablePlacement(function, instr, position, savedRegister(instr));
+    }
+
 
     /**
      * 将入口备份和出口恢复按寄存器与偏移配对，再用实际带链接跳转的次数说明返回地址是否需要保护，
@@ -207,6 +240,7 @@ final class BackendTrace {
      * 某条指令若已合并到其他操作中，仍保留其翻译决定，但不会给它分配独立的汇编行。
      */
     void instruction(IrBasicBlock block, int index, IrBasicBlock next, Instr instr, boolean fused) {
+        if (optimized && !fused) recordVariable(instr);
         Site site = new Site(function, block.GetIrName(), index, instr);
         String asm = mips.text.substring(start);
         List<Site> emitted = blockLines.computeIfAbsent(site.block(), ignored -> new ArrayList<>());

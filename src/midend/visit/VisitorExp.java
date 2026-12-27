@@ -76,14 +76,6 @@ public class VisitorExp {
             TokenNode op = (TokenNode) nodeList.get(index++);
             irValue2 = VisitUnaryExp((UnaryExp) nodeList.get(index++));
             String operation = op.GetSimpleName();
-            // SysY 的 char 是无符号 i8；int 仍使用有符号除法和余数。
-            if (irValue1.GetIrType().IsInt8Type()) {
-                operation = switch (operation) {
-                    case "/" -> "udiv";
-                    case "%" -> "urem";
-                    default -> operation;
-                };
-            }
             IrValue result = new AluInstr(operation, irValue1, irValue2);
             irValue1 = result;
         }

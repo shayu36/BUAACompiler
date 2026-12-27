@@ -51,17 +51,20 @@ public class LAndExp extends RecursionNode {
     
     @Override
     public String GetExpType() {
+        String type = GetOperandType();
+        return "INT".equals(type) || "CHAR".equals(type) ? "INT" : type;
+    }
+
+    // 用作逻辑运算的操作数时：没有 && 就保留原类型，实际完成 && 后才变成 INT。
+    // 例如 'A' && 'B' 合法，但其结果再 && 'C' 就是 INT 与 CHAR 混用。
+    public String GetOperandType() {
         if (components.size() == 1) {
-            String type = ((ComputeExp) components.get(0)).GetExpType();
-            if ("ERROR".equals(type)) {
-                return "ERROR";
-            }
-            return "INT".equals(type) || "CHAR".equals(type) ? "INT" : type;
+            return ((ComputeExp) components.get(0)).GetExpType();
         }
         
-        ComputeExp left = (ComputeExp) components.get(0);
+        LAndExp left = (LAndExp) components.get(0);
         ComputeExp right = (ComputeExp) components.get(2);
-        String leftType = left.GetExpType();
+        String leftType = left.GetOperandType();
         String rightType = right.GetExpType();
         
         if ("ERROR".equals(leftType) || "ERROR".equals(rightType)) {
@@ -70,7 +73,7 @@ public class LAndExp extends RecursionNode {
 
         boolean leftIsBasic = leftType.equals("INT") || leftType.equals("CHAR");
         boolean rightIsBasic = rightType.equals("INT") || rightType.equals("CHAR");
-        if (!leftIsBasic || !rightIsBasic) {
+        if (!leftIsBasic || !rightIsBasic || !leftType.equals(rightType)) {
             TokenNode operator = (TokenNode) components.get(1);
             ErrorRecorder.AddError(
                 new Error(
