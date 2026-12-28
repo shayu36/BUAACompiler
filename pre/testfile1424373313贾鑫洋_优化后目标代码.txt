@@ -1,0 +1,167 @@
+.data
+.align 2
+__sysy_global_base:
+.align 2
+g_0:
+    .word 3
+.align 2
+g_1:
+    .word 2
+s_0:
+    .byte 32, 0
+s_1:
+    .byte 32, 112, 61, 0
+s_2:
+    .byte 32, 113, 61, 0
+s_3:
+    .byte 32, 114, 101, 115, 117, 108, 116, 61, 0
+s_4:
+    .byte 32, 116, 111, 116, 97, 108, 61, 0
+s_5:
+    .byte 10, 0
+__sysy_output_byte: .space 1
+
+.text
+.globl main
+main:
+    la $gp, __sysy_global_base
+    jal __sysy_main
+    li $v0, 10
+    syscall
+f_calc:
+    addiu $sp, $sp, -32
+b_0:
+    move $t4, $zero
+    move $t5, $zero
+    j b_1
+b_2:
+    sll $t1, $t4, 2
+    addu $t6, $a0, $t1
+    lw $t6, 0($t6)
+    bgtz $t6, b_4
+    j b_5
+b_3:
+    addiu $t4, $t5, 2
+    move $v0, $t4
+    j __sysy_return_f_calc
+b_4:
+    sll $t1, $t4, 2
+    addu $t6, $a0, $t1
+    lw $t6, 0($t6)
+    addu $t5, $t5, $t6
+    j b_6
+b_5:
+    addiu $t5, $t5, -1
+b_6:
+    addiu $t4, $t4, 1
+b_1:
+    slt $t2, $t4, $a1
+    bne $t2, $zero, b_2
+    j b_3
+__sysy_return_f_calc:
+    addiu $sp, $sp, 32
+    jr $ra
+__sysy_main:
+    addiu $sp, $sp, -48
+    sw $ra, 44($sp)
+    sw $s0, 36($sp)
+    sw $s1, 40($sp)
+b_7:
+    li $t0, 79
+    sb $t0, 28($sp)
+    li $t0, 75
+    sb $t0, 29($sp)
+    sb $zero, 30($sp)
+    li $t0, 9
+    sw $t0, 16($sp)
+    li $t0, -3
+    sw $t0, 20($sp)
+    li $t0, 8
+    sw $t0, 24($sp)
+    addiu $a0, $sp, 16
+    li $a1, 3
+    jal f_calc
+    move $t4, $v0
+    slti $t2, $t4, 10
+    beq $t2, $zero, b_12
+    j b_11
+b_10:
+    lw $t4, 16($sp)
+    lw $t5, 20($sp)
+    sll $t5, $t5, 1
+    addu $t4, $t4, $t5
+    lw $t5, 24($sp)
+    sll $t1, $t5, 1
+    addu $t5, $t1, $t5
+    addu $t4, $t4, $t5
+    addiu $s0, $t4, 6
+    addiu $a0, $sp, 28
+    jal __sysy_put_string
+    addiu $a0, $gp, 8
+    li $v0, 4
+    syscall
+    li $a0, 65
+    jal __sysy_put_char
+    addiu $a0, $gp, 10
+    li $v0, 4
+    syscall
+    li $a0, 20
+    li $v0, 1
+    syscall
+    addiu $a0, $gp, 14
+    li $v0, 4
+    syscall
+    li $a0, 11
+    li $v0, 1
+    syscall
+    addiu $a0, $gp, 18
+    li $v0, 4
+    syscall
+    move $a0, $s1
+    li $v0, 1
+    syscall
+    addiu $a0, $gp, 27
+    li $v0, 4
+    syscall
+    move $a0, $s0
+    li $v0, 1
+    syscall
+    addiu $a0, $gp, 35
+    li $v0, 4
+    syscall
+    li $v0, 0
+    j __sysy_return___sysy_main
+b_11:
+    addiu $s1, $t4, -1
+    j b_10
+b_12:
+    addiu $s1, $t4, 11
+    j b_10
+__sysy_return___sysy_main:
+    lw $s0, 36($sp)
+    lw $s1, 40($sp)
+    lw $ra, 44($sp)
+    addiu $sp, $sp, 48
+    jr $ra
+__sysy_put_char:
+    sb $a0, __sysy_output_byte
+    la $a1, __sysy_output_byte
+    li $a2, 1
+    li $a0, 1
+    li $v0, 15
+    syscall
+    jr $ra
+__sysy_put_string:
+    move $a1, $a0
+    move $t4, $a0
+__sysy_put_string_length:
+    lbu $t5, 0($t4)
+    beq $t5, $zero, __sysy_put_string_write
+    addiu $t4, $t4, 1
+    j __sysy_put_string_length
+__sysy_put_string_write:
+    subu $a2, $t4, $a1
+    li $a0, 1
+    li $v0, 15
+    syscall
+    jr $ra

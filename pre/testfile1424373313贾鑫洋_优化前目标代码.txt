@@ -1,0 +1,548 @@
+.data
+.align 2
+g_0:
+    .word 3
+.align 2
+g_1:
+    .word 2
+s_0:
+    .byte 32, 0
+s_1:
+    .byte 32, 112, 61, 0
+s_2:
+    .byte 32, 113, 61, 0
+s_3:
+    .byte 32, 114, 101, 115, 117, 108, 116, 61, 0
+s_4:
+    .byte 32, 116, 111, 116, 97, 108, 61, 0
+s_5:
+    .byte 10, 0
+__sysy_output_byte: .space 1
+
+.text
+.globl main
+main:
+    jal __sysy_main
+    nop
+    li $v0, 10
+    syscall
+f_calc:
+    addiu $sp, $sp, -112
+    sw $ra, 104($sp)
+b_0:
+    lw $t0, 116($sp)
+    sw $t0, 0($sp)
+    li $t0, 0
+    sw $t0, 4($sp)
+    li $t0, 0
+    sw $t0, 8($sp)
+    j b_1
+    nop
+b_1:
+    lw $t0, 4($sp)
+    sw $t0, 12($sp)
+    lw $t0, 0($sp)
+    sw $t0, 16($sp)
+    lw $t0, 12($sp)
+    lw $t1, 16($sp)
+    slt $t0, $t0, $t1
+    andi $t0, $t0, 1
+    sw $t0, 20($sp)
+    lw $t0, 20($sp)
+    sw $t0, 24($sp)
+    lw $t0, 24($sp)
+    li $t1, 0
+    sne $t0, $t0, $t1
+    andi $t0, $t0, 1
+    sw $t0, 28($sp)
+    lw $t0, 28($sp)
+    beq $t0, $zero, __sysy_branch_0
+    nop
+    j b_2
+    nop
+__sysy_branch_0:
+    j b_3
+    nop
+b_2:
+    lw $t0, 4($sp)
+    sw $t0, 32($sp)
+    lw $t0, 112($sp)
+    lw $t1, 32($sp)
+    sll $t1, $t1, 2
+    addu $t0, $t0, $t1
+    sw $t0, 36($sp)
+    lw $t1, 36($sp)
+    lw $t0, 0($t1)
+    sw $t0, 40($sp)
+    lw $t0, 40($sp)
+    li $t1, 0
+    slt $t0, $t1, $t0
+    andi $t0, $t0, 1
+    sw $t0, 44($sp)
+    lw $t0, 44($sp)
+    sw $t0, 48($sp)
+    lw $t0, 48($sp)
+    li $t1, 0
+    sne $t0, $t0, $t1
+    andi $t0, $t0, 1
+    sw $t0, 52($sp)
+    lw $t0, 52($sp)
+    beq $t0, $zero, __sysy_branch_1
+    nop
+    j b_4
+    nop
+__sysy_branch_1:
+    j b_5
+    nop
+b_3:
+    lw $t0, 8($sp)
+    sw $t0, 56($sp)
+    la $t1, g_1
+    lw $t0, 0($t1)
+    sw $t0, 60($sp)
+    lw $t0, 56($sp)
+    lw $t1, 60($sp)
+    addu $t0, $t0, $t1
+    sw $t0, 64($sp)
+    lw $v0, 64($sp)
+    j __sysy_return_f_calc
+    nop
+b_4:
+    lw $t0, 8($sp)
+    sw $t0, 68($sp)
+    lw $t0, 4($sp)
+    sw $t0, 72($sp)
+    lw $t0, 112($sp)
+    lw $t1, 72($sp)
+    sll $t1, $t1, 2
+    addu $t0, $t0, $t1
+    sw $t0, 76($sp)
+    lw $t1, 76($sp)
+    lw $t0, 0($t1)
+    sw $t0, 80($sp)
+    lw $t0, 68($sp)
+    lw $t1, 80($sp)
+    addu $t0, $t0, $t1
+    sw $t0, 84($sp)
+    lw $t0, 84($sp)
+    sw $t0, 8($sp)
+    j b_6
+    nop
+b_5:
+    lw $t0, 8($sp)
+    sw $t0, 88($sp)
+    lw $t0, 88($sp)
+    li $t1, 1
+    subu $t0, $t0, $t1
+    sw $t0, 92($sp)
+    lw $t0, 92($sp)
+    sw $t0, 8($sp)
+    j b_6
+    nop
+b_6:
+    lw $t0, 4($sp)
+    sw $t0, 96($sp)
+    lw $t0, 96($sp)
+    li $t1, 1
+    addu $t0, $t0, $t1
+    sw $t0, 100($sp)
+    lw $t0, 100($sp)
+    sw $t0, 4($sp)
+    j b_1
+    nop
+__sysy_return_f_calc:
+    lw $ra, 104($sp)
+    addiu $sp, $sp, 112
+    jr $ra
+    nop
+__sysy_main:
+    addiu $sp, $sp, -352
+    sw $ra, 344($sp)
+b_7:
+    li $t0, 65
+    sb $t0, 8($sp)
+    li $t0, 1
+    sw $t0, 12($sp)
+    li $t0, 0
+    li $t1, 2
+    subu $t0, $t0, $t1
+    sw $t0, 64($sp)
+    lw $t0, 64($sp)
+    sw $t0, 16($sp)
+    li $t0, 3
+    sw $t0, 20($sp)
+    li $t0, 79
+    sb $t0, 24($sp)
+    li $t0, 75
+    sb $t0, 25($sp)
+    li $t0, 0
+    sb $t0, 26($sp)
+    li $t0, 8
+    sw $t0, 28($sp)
+    li $t0, 3
+    sw $t0, 32($sp)
+    lw $t0, 28($sp)
+    sw $t0, 68($sp)
+    lw $t0, 32($sp)
+    sw $t0, 72($sp)
+    lw $t0, 68($sp)
+    lw $t1, 72($sp)
+    addu $t0, $t0, $t1
+    sw $t0, 76($sp)
+    lw $t0, 76($sp)
+    li $t1, 2
+    mul $t0, $t0, $t1
+    sw $t0, 80($sp)
+    lw $t0, 28($sp)
+    sw $t0, 84($sp)
+    lw $t0, 32($sp)
+    sw $t0, 88($sp)
+    lw $t0, 84($sp)
+    lw $t1, 88($sp)
+    div $t0, $t1
+    mflo $t0
+    sw $t0, 92($sp)
+    lw $t0, 80($sp)
+    lw $t1, 92($sp)
+    subu $t0, $t0, $t1
+    sw $t0, 96($sp)
+    lw $t0, 96($sp)
+    sw $t0, 36($sp)
+    lw $t0, 28($sp)
+    sw $t0, 100($sp)
+    lw $t0, 32($sp)
+    sw $t0, 104($sp)
+    lw $t0, 100($sp)
+    lw $t1, 104($sp)
+    div $t0, $t1
+    mfhi $t0
+    sw $t0, 108($sp)
+    lw $t0, 32($sp)
+    sw $t0, 112($sp)
+    lw $t0, 112($sp)
+    li $t1, 3
+    mul $t0, $t0, $t1
+    sw $t0, 116($sp)
+    lw $t0, 108($sp)
+    lw $t1, 116($sp)
+    addu $t0, $t0, $t1
+    sw $t0, 120($sp)
+    lw $t0, 120($sp)
+    sw $t0, 40($sp)
+    lw $t0, 32($sp)
+    sw $t0, 124($sp)
+    li $t0, 0
+    lw $t1, 124($sp)
+    subu $t0, $t0, $t1
+    sw $t0, 128($sp)
+    lw $t0, 128($sp)
+    sw $t0, 44($sp)
+    lw $t0, 36($sp)
+    sw $t0, 132($sp)
+    lw $t0, 40($sp)
+    sw $t0, 136($sp)
+    lw $t0, 132($sp)
+    lw $t1, 136($sp)
+    subu $t0, $t0, $t1
+    sw $t0, 140($sp)
+    lw $t0, 140($sp)
+    sw $t0, 12($sp)
+    lw $t0, 44($sp)
+    sw $t0, 144($sp)
+    lw $t0, 144($sp)
+    sw $t0, 16($sp)
+    lw $t0, 12($sp)
+    sw $t0, 148($sp)
+    lw $t0, 28($sp)
+    sw $t0, 152($sp)
+    lw $t0, 148($sp)
+    lw $t1, 152($sp)
+    addu $t0, $t0, $t1
+    sw $t0, 156($sp)
+    lw $t0, 156($sp)
+    li $t1, 2
+    div $t0, $t1
+    mflo $t0
+    sw $t0, 160($sp)
+    lw $t0, 160($sp)
+    sw $t0, 20($sp)
+    la $t1, g_0
+    lw $t0, 0($t1)
+    sw $t0, 164($sp)
+    addiu $t0, $sp, 12
+    sw $t0, 0($sp)
+    lw $t0, 164($sp)
+    sw $t0, 4($sp)
+    jal f_calc
+    nop
+    sw $v0, 168($sp)
+    lw $t0, 168($sp)
+    sw $t0, 48($sp)
+    lw $t0, 48($sp)
+    sw $t0, 172($sp)
+    lw $t0, 172($sp)
+    li $t1, 10
+    slt $t0, $t0, $t1
+    xori $t0, $t0, 1
+    andi $t0, $t0, 1
+    sw $t0, 176($sp)
+    lw $t0, 176($sp)
+    sw $t0, 180($sp)
+    lw $t0, 180($sp)
+    li $t1, 0
+    sne $t0, $t0, $t1
+    andi $t0, $t0, 1
+    sw $t0, 184($sp)
+    lw $t0, 184($sp)
+    beq $t0, $zero, __sysy_branch_2
+    nop
+    j b_12
+    nop
+__sysy_branch_2:
+    j b_11
+    nop
+b_8:
+    lw $t0, 48($sp)
+    sw $t0, 188($sp)
+    lw $t0, 40($sp)
+    sw $t0, 192($sp)
+    lw $t0, 188($sp)
+    lw $t1, 192($sp)
+    addu $t0, $t0, $t1
+    sw $t0, 196($sp)
+    lw $t0, 196($sp)
+    sw $t0, 48($sp)
+    j b_10
+    nop
+b_9:
+    lw $t0, 48($sp)
+    sw $t0, 200($sp)
+    lw $t0, 200($sp)
+    li $t1, 1
+    subu $t0, $t0, $t1
+    sw $t0, 204($sp)
+    lw $t0, 204($sp)
+    sw $t0, 48($sp)
+    j b_10
+    nop
+b_10:
+    li $t0, 0
+    sw $t0, 52($sp)
+    li $t0, 0
+    sw $t0, 56($sp)
+    j b_13
+    nop
+b_11:
+    lw $t0, 40($sp)
+    sw $t0, 208($sp)
+    li $t0, 0
+    lw $t1, 208($sp)
+    seq $t0, $t0, $t1
+    andi $t0, $t0, 1
+    sw $t0, 212($sp)
+    lw $t0, 212($sp)
+    sw $t0, 216($sp)
+    lw $t0, 216($sp)
+    li $t1, 0
+    sne $t0, $t0, $t1
+    andi $t0, $t0, 1
+    sw $t0, 220($sp)
+    lw $t0, 220($sp)
+    beq $t0, $zero, __sysy_branch_3
+    nop
+    j b_8
+    nop
+__sysy_branch_3:
+    j b_9
+    nop
+b_12:
+    lw $t0, 28($sp)
+    sw $t0, 224($sp)
+    lw $t0, 32($sp)
+    sw $t0, 228($sp)
+    lw $t0, 224($sp)
+    lw $t1, 228($sp)
+    sne $t0, $t0, $t1
+    andi $t0, $t0, 1
+    sw $t0, 232($sp)
+    lw $t0, 232($sp)
+    sw $t0, 236($sp)
+    lw $t0, 236($sp)
+    li $t1, 0
+    sne $t0, $t0, $t1
+    andi $t0, $t0, 1
+    sw $t0, 240($sp)
+    lw $t0, 240($sp)
+    beq $t0, $zero, __sysy_branch_4
+    nop
+    j b_8
+    nop
+__sysy_branch_4:
+    j b_11
+    nop
+b_13:
+    lw $t0, 52($sp)
+    sw $t0, 244($sp)
+    la $t1, g_0
+    lw $t0, 0($t1)
+    sw $t0, 248($sp)
+    lw $t0, 244($sp)
+    lw $t1, 248($sp)
+    slt $t0, $t0, $t1
+    andi $t0, $t0, 1
+    sw $t0, 252($sp)
+    lw $t0, 252($sp)
+    sw $t0, 256($sp)
+    lw $t0, 256($sp)
+    li $t1, 0
+    sne $t0, $t0, $t1
+    andi $t0, $t0, 1
+    sw $t0, 260($sp)
+    lw $t0, 260($sp)
+    beq $t0, $zero, __sysy_branch_5
+    nop
+    j b_14
+    nop
+__sysy_branch_5:
+    j b_15
+    nop
+b_14:
+    lw $t0, 56($sp)
+    sw $t0, 264($sp)
+    lw $t0, 52($sp)
+    sw $t0, 268($sp)
+    addiu $t0, $sp, 12
+    lw $t1, 268($sp)
+    sll $t1, $t1, 2
+    addu $t0, $t0, $t1
+    sw $t0, 272($sp)
+    lw $t1, 272($sp)
+    lw $t0, 0($t1)
+    sw $t0, 276($sp)
+    lw $t0, 52($sp)
+    sw $t0, 280($sp)
+    lw $t0, 280($sp)
+    li $t1, 1
+    addu $t0, $t0, $t1
+    sw $t0, 284($sp)
+    lw $t0, 276($sp)
+    lw $t1, 284($sp)
+    mul $t0, $t0, $t1
+    sw $t0, 288($sp)
+    lw $t0, 264($sp)
+    lw $t1, 288($sp)
+    addu $t0, $t0, $t1
+    sw $t0, 292($sp)
+    lw $t0, 292($sp)
+    sw $t0, 56($sp)
+    lw $t0, 52($sp)
+    sw $t0, 296($sp)
+    lw $t0, 296($sp)
+    li $t1, 1
+    addu $t0, $t0, $t1
+    sw $t0, 300($sp)
+    lw $t0, 300($sp)
+    sw $t0, 52($sp)
+    j b_13
+    nop
+b_15:
+    lw $t0, 36($sp)
+    sw $t0, 304($sp)
+    lw $t0, 304($sp)
+    li $t1, 7
+    div $t0, $t1
+    mfhi $t0
+    sw $t0, 308($sp)
+    lw $t0, 308($sp)
+    sw $t0, 60($sp)
+    lw $t0, 56($sp)
+    sw $t0, 312($sp)
+    lw $t0, 60($sp)
+    sw $t0, 316($sp)
+    lw $t0, 312($sp)
+    lw $t1, 316($sp)
+    addu $t0, $t0, $t1
+    sw $t0, 320($sp)
+    lw $t0, 320($sp)
+    sw $t0, 56($sp)
+    lbu $t0, 8($sp)
+    andi $t0, $t0, 255
+    sw $t0, 324($sp)
+    lw $t0, 36($sp)
+    sw $t0, 328($sp)
+    lw $t0, 40($sp)
+    sw $t0, 332($sp)
+    lw $t0, 48($sp)
+    sw $t0, 336($sp)
+    lw $t0, 56($sp)
+    sw $t0, 340($sp)
+    addiu $a0, $sp, 24
+    jal __sysy_put_string
+    nop
+    la $a0, s_0
+    jal __sysy_put_string
+    nop
+    lw $a0, 324($sp)
+    jal __sysy_put_char
+    nop
+    la $a0, s_1
+    jal __sysy_put_string
+    nop
+    lw $a0, 328($sp)
+    li $v0, 1
+    syscall
+    la $a0, s_2
+    jal __sysy_put_string
+    nop
+    lw $a0, 332($sp)
+    li $v0, 1
+    syscall
+    la $a0, s_3
+    jal __sysy_put_string
+    nop
+    lw $a0, 336($sp)
+    li $v0, 1
+    syscall
+    la $a0, s_4
+    jal __sysy_put_string
+    nop
+    lw $a0, 340($sp)
+    li $v0, 1
+    syscall
+    la $a0, s_5
+    jal __sysy_put_string
+    nop
+    li $v0, 0
+    j __sysy_return___sysy_main
+    nop
+__sysy_return___sysy_main:
+    lw $ra, 344($sp)
+    addiu $sp, $sp, 352
+    jr $ra
+    nop
+__sysy_put_char:
+    sb $a0, __sysy_output_byte
+    la $a1, __sysy_output_byte
+    li $a2, 1
+    li $a0, 1
+    li $v0, 15
+    syscall
+    jr $ra
+    nop
+__sysy_put_string:
+    move $a1, $a0
+    move $t4, $a0
+__sysy_put_string_length:
+    lbu $t5, 0($t4)
+    beq $t5, $zero, __sysy_put_string_write
+    nop
+    addiu $t4, $t4, 1
+    j __sysy_put_string_length
+    nop
+__sysy_put_string_write:
+    subu $a2, $t4, $a1
+    li $a0, 1
+    li $v0, 15
+    syscall
+    jr $ra
+    nop
